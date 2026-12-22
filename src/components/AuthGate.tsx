@@ -30,7 +30,7 @@ const OrbitalHeroScene = lazy(() => import('./3d/OrbitalHeroScene.tsx'));
 interface AuthGateProps {
   authStatus: AuthStatus;
   sessionNotice?: string | null;
-  onAuthenticated: (user: UserProfile) => void;
+  onAuthenticated: (user: UserProfile, expiresAt: string) => void;
 }
 
 type AuthStep = 'login' | 'forgot' | 'otp';
@@ -253,7 +253,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           passcode: passcode.trim() || undefined,
         });
         setSessionToken(res.token);
-        onAuthenticated(res.user);
+        onAuthenticated(res.user, res.expiresAt);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to create administrator account.');
       } finally {
@@ -271,7 +271,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           password,
         });
         setSessionToken(res.token);
-        onAuthenticated(res.user);
+        onAuthenticated(res.user, res.expiresAt);
       } catch (err) {
         const message = err instanceof ApiError ? err.message : 'Unable to sign in.';
         setError(message);
@@ -307,7 +307,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           newPassword: newPassword ? newPassword : undefined,
         });
         setSessionToken(res.token);
-        onAuthenticated(res.user);
+        onAuthenticated(res.user, res.expiresAt);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to verify OTP code.');
       } finally {

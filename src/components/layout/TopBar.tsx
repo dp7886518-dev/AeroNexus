@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, Bell, ChevronDown, Globe2, MapPin, Menu, RefreshCw, Search, User } from 'lucide-react';
+import { AlertTriangle, Bell, ChevronDown, Clock, Globe2, MapPin, Menu, RefreshCw, Search, User } from 'lucide-react';
 import type { AirportRecord, AppView, DisruptionRecord, UserProfile } from '../../types.ts';
 
 interface TopBarProps {
@@ -11,6 +11,8 @@ interface TopBarProps {
   dataProvenance: string;
   disruptions: DisruptionRecord[];
   user: UserProfile;
+  sessionExpiresAt: string | null;
+  onSessionExpired: () => void;
   loading: boolean;
   onRefresh: () => void;
   onOpenMobileMenu: () => void;
@@ -27,6 +29,8 @@ export function TopBar({
   dataProvenance,
   disruptions,
   user,
+  sessionExpiresAt,
+  onSessionExpired,
   loading,
   onRefresh,
   onOpenMobileMenu,
@@ -38,9 +42,70 @@ export function TopBar({
   const [hubOpen, setHubOpen] = useState(false);
   const [hubSearch, setHubSearch] = useState('');
   const [hubRegion, setHubRegion] = useState<'ALL' | 'INDIA' | 'INTERNATIONAL'>('ALL');
+  const [sessionRemainingMs, setSessionRemainingMs] = useState<number | null>(null);
+  const expiredFiredRef = useRef(false);
   const notifRef = useRef<HTMLDivElement | null>(null);
   const hubRef = useRef<HTMLDivElement | null>(null);
   const hubSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    expiredFiredRef.current = false;
+    if (!sessionExpiresAt) {
+      setSessionRemainingMs(null);
+      return;
+    }
+    const targetMs = Date.parse(sessionExpiresAt);
+    if (!Number.isFinite(targetMs)) {
+      setSessionRemainingMs(null);
+      return;
+    }
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, targetMs - Date.now());
+      setSessionRemainingMs(remaining);
+      if (remaining === 0 && !expiredFiredRef.current) {
+        expiredFiredRef.current = true;
+        onSessionExpired();
+      }
+    };
+
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [sessionExpiresAt, onSessionExpired]);
+
+  const sessionTiming = useMemo(() => {
+    if (sessionRemainingMs === null || !sessionExpiresAt) return null;
+    const totalSeconds = Math.floor(sessionRemainingMs / 1000);
+    const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+    const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+    const seconds = String(totalSeconds % 60).padStart(2, '0');
+    const expiresLabel = new Date(sessionExpiresAt).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    const toneClass =
+      totalSeconds <= 120
+        ? 'border-[#FF5268]/50 bg-[#FF5268]/12 text-[#FF98A5]'
+        : totalSeconds <= 900
+        ? 'border-[#FFB547]/50 bg-[#FFB547]/12 text-[#FFD796]'
+        : 'border-[#1D2B44] bg-[#0D1422] text-[#CBD6E6]';
+    const iconClass =
+      totalSeconds <= 120
+        ? 'text-[#FF5268]'
+        : totalSeconds <= 900
+        ? 'text-[#FFB547]'
+        : 'text-[#00D9FF]';
+
+    return {
+      countdown: `${hours}:${minutes}:${seconds}`,
+      title: `Session expires ${expiresLabel}`,
+      toneClass,
+      iconClass,
+    };
+  }, [sessionRemainingMs, sessionExpiresAt]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -113,8 +178,20 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Airport switcher + Global Hub dropdown, search trigger, notifications, refresh, profile */}
+      {/* Right: Session expiry, Airport switcher + Global Hub dropdown, search trigger, notifications, refresh, profile */}
       <div className="flex items-center gap-2 shrink-0">
+        {sessionTiming && (
+          <div
+            title={sessionTiming.title}
+            aria-label={`Session expires in ${sessionTiming.countdown}`}
+            className={`h-9 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-mono tabular-nums whitespace-nowrap shrink-0 ${sessionTiming.toneClass}`}
+          >
+            <Clock className={`w-3.5 h-3.5 shrink-0 ${sessionTiming.iconClass}`} />
+            <span className="hidden xl:inline text-[11px] text-[#91A0B5]">Exp</span>
+            <span>{sessionTiming.countdown}</span>
+          </div>
+        )}
+
         <div
           role="group"
           aria-label="Quick hub selector"

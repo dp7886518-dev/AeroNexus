@@ -48,6 +48,7 @@ function AeroNexusShell() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<AppView>('overview');
@@ -86,6 +87,7 @@ function AeroNexusShell() {
     setUnauthorizedHandler(() => {
       setSessionToken(null);
       setUser(null);
+      setSessionExpiresAt(null);
       setSessionNotice('Your session expired. Please sign in again.');
     });
     return () => setUnauthorizedHandler(null);
@@ -160,6 +162,7 @@ function AeroNexusShell() {
     }
     setSessionToken(null);
     setUser(null);
+    setSessionExpiresAt(null);
     setDashboard(null);
     setAirports([]);
     setAirportsReady(false);
@@ -168,8 +171,21 @@ function AeroNexusShell() {
     void checkAuthStatus();
   }
 
-  function handleAuthenticated(profile: UserProfile) {
+  const handleSessionExpired = useCallback(() => {
+    setSessionToken(null);
+    setUser(null);
+    setSessionExpiresAt(null);
+    setDashboard(null);
+    setAirports([]);
+    setAirportsReady(false);
+    setActiveView('overview');
+    setSessionNotice('Your session expired. Please sign in again.');
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  function handleAuthenticated(profile: UserProfile, expiresAt: string) {
     setSessionNotice(null);
+    setSessionExpiresAt(expiresAt);
     setAirportsReady(false);
     setUser(profile);
     if (profile.assignedAirportCode) {
@@ -265,6 +281,8 @@ function AeroNexusShell() {
           dataProvenance={dashboard?.dataProvenance || 'SIMULATED'}
           disruptions={dashboard?.disruptions || []}
           user={user}
+          sessionExpiresAt={sessionExpiresAt}
+          onSessionExpired={handleSessionExpired}
           loading={dashboardLoading}
           onRefresh={() => {
             void loadAirports();

@@ -59,6 +59,72 @@ export function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
+export interface SignedSessionPayload {
+  sid: string;
+  uid: string;
+  email: string;
+  fullName: string;
+  role: 'admin' | 'duty_manager' | 'operations_analyst';
+  assignedAirportCode: string | null;
+  iat: number;
+  exp: number;
+}
+
+const VALID_ROLES = new Set(['admin', 'duty_manager', 'operations_analyst']);
+
+export function signSessionToken(payload: SignedSessionPayload, secret: string): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(`anx.${encoded}`, 'utf8')
+    .digest('base64url');
+  return `anx.${encoded}.${signature}`;
+}
+
+export function verifySignedSessionToken(
+  token: string,
+  secret: string
+): SignedSessionPayload | null {
+  if (!secret || !token.startsWith('anx.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`anx.${encoded}`, 'utf8')
+    .digest('base64url');
+
+  if (!constantTimeEquals(sig, expectedSig)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<SignedSessionPayload>;
+    if (
+      typeof parsed.sid !== 'string' ||
+      !parsed.sid ||
+      typeof parsed.uid !== 'string' ||
+      !parsed.uid ||
+      typeof parsed.email !== 'string' ||
+      !isValidEmail(parsed.email) ||
+      typeof parsed.fullName !== 'string' ||
+      typeof parsed.role !== 'string' ||
+      !VALID_ROLES.has(parsed.role) ||
+      (parsed.assignedAirportCode !== null && typeof parsed.assignedAirportCode !== 'string') ||
+      typeof parsed.iat !== 'number' ||
+      !Number.isFinite(parsed.iat) ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp)
+    ) {
+      return null;
+    }
+
+    return parsed as SignedSessionPayload;
+  } catch {
+    return null;
+  }
+}
+
 export function generateOtpCode(): string {
   return String(crypto.randomInt(100000, 1000000));
 }

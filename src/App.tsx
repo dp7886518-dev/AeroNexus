@@ -57,6 +57,7 @@ function AeroNexusShell() {
   const [globeOpen, setGlobeOpen] = useState(false);
 
   const [airports, setAirports] = useState<AirportRecord[]>([]);
+  const [airportsReady, setAirportsReady] = useState(false);
   const [activeAirportCode, setActiveAirportCode] = useState<string>('HYD');
 
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
@@ -109,21 +110,21 @@ function AeroNexusShell() {
     try {
       const res = await api.listAirports();
       setAirports(res.airports);
-      if (
-        res.airports.length > 0 &&
-        !res.airports.some((a) => a.iataCode === activeAirportCode)
-      ) {
-        const preferred =
-          user.assignedAirportCode &&
-          res.airports.some((a) => a.iataCode === user.assignedAirportCode)
+      if (res.airports.length > 0) {
+        setActiveAirportCode((current) => {
+          if (res.airports.some((a) => a.iataCode === current)) return current;
+          return user.assignedAirportCode &&
+            res.airports.some((a) => a.iataCode === user.assignedAirportCode)
             ? user.assignedAirportCode
             : res.airports[0].iataCode;
-        setActiveAirportCode(preferred);
+        });
       }
     } catch (err) {
       console.error('Failed to load airports:', err);
+    } finally {
+      setAirportsReady(true);
     }
-  }, [user, activeAirportCode]);
+  }, [user]);
 
   useEffect(() => {
     if (user) {
@@ -146,10 +147,10 @@ function AeroNexusShell() {
   }, [user, activeAirportCode]);
 
   useEffect(() => {
-    if (user) {
+    if (user && airportsReady) {
       void loadDashboard();
     }
-  }, [user, activeAirportCode, loadDashboard]);
+  }, [user, airportsReady, activeAirportCode, loadDashboard]);
 
   async function handleLogout() {
     try {
@@ -161,6 +162,7 @@ function AeroNexusShell() {
     setUser(null);
     setDashboard(null);
     setAirports([]);
+    setAirportsReady(false);
     setActiveView('overview');
     setSessionNotice(null);
     void checkAuthStatus();
@@ -168,6 +170,7 @@ function AeroNexusShell() {
 
   function handleAuthenticated(profile: UserProfile) {
     setSessionNotice(null);
+    setAirportsReady(false);
     setUser(profile);
     if (profile.assignedAirportCode) {
       setActiveAirportCode(profile.assignedAirportCode);

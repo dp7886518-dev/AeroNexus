@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
+import { APP_CONFIG } from './config.ts';
 import { getDb } from './db.ts';
-import { hashSessionToken } from './security.ts';
+import { hashSessionToken, verifySignedSessionToken } from './security.ts';
 
 export type UserRole = 'admin' | 'duty_manager' | 'operations_analyst';
 
@@ -16,6 +18,7 @@ export interface AuthenticatedUser {
 export interface AuthedRequest extends Request {
   user?: AuthenticatedUser;
   sessionTokenHash?: string;
+  sessionExpiresAt?: string;
 }
 
 interface SessionUserRow {
@@ -27,6 +30,47 @@ interface SessionUserRow {
   is_active: number;
   expires_at: string;
   token_hash: string;
+}
+
+interface LocalUserRow {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  assigned_airport_code: string | null;
+  is_active: number;
+}
+
+let cachedAutoSecret: string | null = null;
+
+export function getSessionSigningSecret(): string {
+  if (APP_CONFIG.sessionSecret && APP_CONFIG.sessionSecret.length >= 16) {
+    return APP_CONFIG.sessionSecret;
+  }
+  if (cachedAutoSecret) return cachedAutoSecret;
+
+  const db = getDb();
+  const existing = db
+    .prepare('SELECT value FROM server_meta WHERE key = ?')
+    .get('session_secret') as { value: string } | undefined;
+
+  if (existing?.value) {
+    cachedAutoSecret = existing.value;
+    return existing.value;
+  }
+
+  const generated = crypto.randomBytes(32).toString('base64url');
+  db.prepare(`
+    INSERT OR IGNORE INTO server_meta (key, value, updated_at)
+    VALUES (?, ?, ?)
+  `).run('session_secret', generated, new Date().toISOString());
+
+  const persisted = db
+    .prepare('SELECT value FROM server_meta WHERE key = ?')
+    .get('session_secret') as { value: string } | undefined;
+
+  cachedAutoSecret = persisted?.value || generated;
+  return cachedAutoSecret;
 }
 
 export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -54,32 +98,86 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
     WHERE s.token_hash = ?
   `).get(tokenHash) as SessionUserRow | undefined;
 
-  if (!row) {
-    res.status(401).json({ error: 'Session not found or revoked.' });
+  if (row) {
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+      res.status(401).json({ error: 'Session expired. Please sign in again.' });
+      return;
+    }
+
+    if (row.is_active !== 1) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+      res.status(403).json({ error: 'Account has been deactivated.' });
+      return;
+    }
+
+    req.user = {
+      id: row.id,
+      email: row.email,
+      fullName: row.full_name,
+      role: row.role,
+      assignedAirportCode: row.assigned_airport_code,
+      isActive: true,
+    };
+    req.sessionTokenHash = row.token_hash;
+    req.sessionExpiresAt = row.expires_at;
+    next();
     return;
   }
 
-  if (Date.parse(row.expires_at) <= Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  // Explicitly revoked tokens are always rejected
+  const revoked = db
+    .prepare('SELECT 1 FROM revoked_sessions WHERE token_hash = ?')
+    .get(tokenHash);
+  if (revoked) {
     res.status(401).json({ error: 'Session expired. Please sign in again.' });
     return;
   }
 
-  if (row.is_active !== 1) {
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
-    res.status(403).json({ error: 'Account has been deactivated.' });
+  // Fallback for signed 24-hour tokens arriving on another serverless container
+  const verified = verifySignedSessionToken(rawToken, getSessionSigningSecret());
+  if (!verified) {
+    res.status(401).json({ error: 'Session not found or revoked.' });
     return;
   }
 
-  req.user = {
-    id: row.id,
-    email: row.email,
-    fullName: row.full_name,
-    role: row.role,
-    assignedAirportCode: row.assigned_airport_code,
-    isActive: true,
-  };
-  req.sessionTokenHash = row.token_hash;
+  if (verified.exp <= Date.now()) {
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+
+  const localUser = db.prepare(`
+    SELECT id, email, full_name, role, assigned_airport_code, is_active
+    FROM users
+    WHERE id = ?
+  `).get(verified.uid) as LocalUserRow | undefined;
+
+  if (localUser) {
+    if (localUser.is_active !== 1) {
+      res.status(403).json({ error: 'Account has been deactivated.' });
+      return;
+    }
+    req.user = {
+      id: localUser.id,
+      email: localUser.email,
+      fullName: localUser.full_name,
+      role: localUser.role,
+      assignedAirportCode: localUser.assigned_airport_code,
+      isActive: true,
+    };
+  } else {
+    req.user = {
+      id: verified.uid,
+      email: verified.email,
+      fullName: verified.fullName,
+      role: verified.role,
+      assignedAirportCode: verified.assignedAirportCode,
+      isActive: true,
+    };
+  }
+
+  req.sessionTokenHash = tokenHash;
+  req.sessionExpiresAt = new Date(verified.exp).toISOString();
   next();
 }
 

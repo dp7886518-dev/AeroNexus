@@ -3,12 +3,17 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { APP_CONFIG } from '../config.ts';
 import { writeAuditLog } from '../audit.ts';
-import { requireAuth, requireRole, type AuthedRequest, type UserRole } from '../auth.ts';
+import {
+  getSessionSigningSecret,
+  requireAuth,
+  requireRole,
+  type AuthedRequest,
+  type UserRole,
+} from '../auth.ts';
 import { sendOtpViaGmail } from '../gmail.ts';
 import {
   constantTimeEquals,
   generateOtpCode,
-  generateSessionToken,
   hashOtpCode,
   hashPassword,
   hashSessionToken,
@@ -17,6 +22,7 @@ import {
   isValidPassword,
   normalizeAirportCode,
   sanitizeText,
+  signSessionToken,
   verifyPassword,
 } from '../security.ts';
 
@@ -68,17 +74,36 @@ function recordOtpRequest(key: string): void {
   entry.count += 1;
 }
 
-function createSession(userId: string): { token: string; expiresAt: string } {
+function createSession(user: {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  assignedAirportCode: string | null;
+}): { token: string; expiresAt: string } {
   const db = getDb();
-  const token = generateSessionToken();
-  const tokenHash = hashSessionToken(token);
   const now = Date.now();
-  const expiresAt = new Date(now + APP_CONFIG.sessionTtlHours * 3600 * 1000).toISOString();
+  const expMs = now + APP_CONFIG.sessionTtlHours * 3600 * 1000;
+  const expiresAt = new Date(expMs).toISOString();
+  const token = signSessionToken(
+    {
+      sid: crypto.randomUUID(),
+      uid: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      assignedAirportCode: user.assignedAirportCode,
+      iat: now,
+      exp: expMs,
+    },
+    getSessionSigningSecret()
+  );
+  const tokenHash = hashSessionToken(token);
 
   db.prepare(`
     INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
     VALUES (?, ?, ?, ?)
-  `).run(tokenHash, userId, expiresAt, new Date(now).toISOString());
+  `).run(tokenHash, user.id, expiresAt, new Date(now).toISOString());
 
   return { token, expiresAt };
 }
@@ -216,7 +241,13 @@ router.post('/auth/bootstrap', (req, res) => {
     return;
   }
 
-  const { token, expiresAt } = createSession(userId);
+  const { token, expiresAt } = createSession({
+    id: userId,
+    email,
+    fullName,
+    role: 'admin',
+    assignedAirportCode: null,
+  });
   writeAuditLog({
     actorUserId: userId,
     actorEmail: email,
@@ -290,7 +321,13 @@ router.post('/auth/login', (req, res) => {
   clearFailedLogin(throttleKey);
   const now = new Date().toISOString();
   db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?').run(now, now, userRow.id);
-  const { token, expiresAt } = createSession(userRow.id);
+  const { token, expiresAt } = createSession({
+    id: userRow.id,
+    email: userRow.email,
+    fullName: userRow.full_name,
+    role: userRow.role,
+    assignedAirportCode: userRow.assigned_airport_code,
+  });
 
   writeAuditLog({
     actorUserId: userRow.id,
@@ -518,7 +555,13 @@ router.post('/auth/otp/verify', (req, res) => {
     db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.user_id);
   }
 
-  const { token, expiresAt } = createSession(row.user_id);
+  const { token, expiresAt } = createSession({
+    id: row.user_id,
+    email: row.email,
+    fullName: row.full_name,
+    role: row.role,
+    assignedAirportCode: row.assigned_airport_code,
+  });
 
   writeAuditLog({
     actorUserId: row.user_id,
@@ -642,6 +685,13 @@ router.post('/auth/logout', requireAuth, (req: AuthedRequest, res) => {
   const db = getDb();
   if (req.sessionTokenHash) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(req.sessionTokenHash);
+    const nowIso = new Date().toISOString();
+    const expIso = req.sessionExpiresAt || new Date(Date.now() + APP_CONFIG.sessionTtlHours * 3600 * 1000).toISOString();
+    db.prepare(`
+      INSERT OR REPLACE INTO revoked_sessions (token_hash, expires_at, revoked_at)
+      VALUES (?, ?, ?)
+    `).run(req.sessionTokenHash, expIso, nowIso);
+    db.prepare('DELETE FROM revoked_sessions WHERE expires_at <= ?').run(nowIso);
   }
   if (req.user) {
     writeAuditLog({

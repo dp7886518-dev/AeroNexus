@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { api, ApiError, setSessionToken, setUnauthorizedHandler } from './lib/api.ts';
+import { api, ApiError, getStoredSession, setSessionToken, setUnauthorizedHandler } from './lib/api.ts';
 import type { AirportRecord, AppView, AuthStatus, DashboardPayload, UserProfile } from './types.ts';
 import { AuthGate } from './components/AuthGate.tsx';
 import { CommandSidebar } from './components/layout/CommandSidebar.tsx';
@@ -45,10 +45,11 @@ const VIEW_LABELS: Record<AppView, string> = {
 };
 
 function AeroNexusShell() {
+  const [initialSession] = useState(() => getStoredSession());
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(initialSession?.user ?? null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(initialSession?.expiresAt ?? null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<AppView>('overview');
@@ -59,7 +60,9 @@ function AeroNexusShell() {
 
   const [airports, setAirports] = useState<AirportRecord[]>([]);
   const [airportsReady, setAirportsReady] = useState(false);
-  const [activeAirportCode, setActiveAirportCode] = useState<string>('HYD');
+  const [activeAirportCode, setActiveAirportCode] = useState<string>(
+    initialSession?.user?.assignedAirportCode || 'HYD'
+  );
 
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(false);
@@ -98,6 +101,22 @@ function AeroNexusShell() {
     try {
       const status = await api.authStatus();
       setAuthStatus(status);
+      const stored = getStoredSession();
+      if (stored) {
+        try {
+          const meRes = await api.me();
+          const verifiedExpiry = meRes.expiresAt || stored.expiresAt;
+          setSessionToken(stored.token, verifiedExpiry, meRes.user);
+          setUser(meRes.user);
+          setSessionExpiresAt(verifiedExpiry);
+        } catch (meErr) {
+          if (meErr instanceof ApiError && (meErr.status === 401 || meErr.status === 403)) {
+            setSessionToken(null);
+            setUser(null);
+            setSessionExpiresAt(null);
+          }
+        }
+      }
     } catch (err) {
       setBootError(err instanceof ApiError ? err.message : 'Unable to reach AeroNexus backend API.');
     }

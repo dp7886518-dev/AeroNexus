@@ -252,7 +252,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           password,
           passcode: passcode.trim() || undefined,
         });
-        setSessionToken(res.token);
+        setSessionToken(res.token, res.expiresAt, res.user);
         onAuthenticated(res.user, res.expiresAt);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to create administrator account.');
@@ -270,7 +270,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           email: email.trim(),
           password,
         });
-        setSessionToken(res.token);
+        setSessionToken(res.token, res.expiresAt, res.user);
         onAuthenticated(res.user, res.expiresAt);
       } catch (err) {
         const message = err instanceof ApiError ? err.message : 'Unable to sign in.';
@@ -306,7 +306,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           otp: otpCode.trim(),
           newPassword: newPassword ? newPassword : undefined,
         });
-        setSessionToken(res.token);
+        setSessionToken(res.token, res.expiresAt, res.user);
         onAuthenticated(res.user, res.expiresAt);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to verify OTP code.');

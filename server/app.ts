@@ -43,6 +43,16 @@ export function createApiApp(): Express {
           airports: airportCount.cnt,
           flights: flightCount.cnt,
         },
+        services: {
+          sessionTtlHours: APP_CONFIG.sessionTtlHours,
+          adsbRadar: 'live-capable',
+          metarWeather: 'live-capable',
+          geminiConfigured: Boolean(APP_CONFIG.geminiApiKey),
+          twilioConfigured: Boolean(
+            APP_CONFIG.twilioAccountSid && APP_CONFIG.twilioAuthToken && APP_CONFIG.twilioWhatsAppFrom
+          ),
+          openWeatherConfigured: Boolean(APP_CONFIG.openWeatherApiKey),
+        },
         timestamp: new Date().toISOString(),
       });
     } catch {

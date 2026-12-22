@@ -163,6 +163,68 @@ export interface FlightInstructionRecord {
   acknowledged_at: string | null;
 }
 
+export type LiveFlightPhase = 'CLIMBING' | 'CRUISE' | 'DESCENDING' | 'ON_GROUND';
+
+export interface LiveAirspaceFlight {
+  icao24: string;
+  callsign: string;
+  registration: string | null;
+  aircraftType: string | null;
+  originCountry: string;
+  latitude: number | null;
+  longitude: number | null;
+  altitudeFt: number | null;
+  altitudeM: number | null;
+  groundSpeedKts: number | null;
+  velocityMs: number | null;
+  headingDeg: number | null;
+  verticalRateFpm: number | null;
+  squawk: string | null;
+  distanceNm: number | null;
+  bearingDeg: number | null;
+  onGround: boolean;
+  flightPhase: LiveFlightPhase;
+  sourceFeed: 'ADS-B.lol' | 'OpenSky';
+  seenSecondsAgo: number | null;
+}
+
+export interface LiveWeatherTelemetry {
+  dataSource: 'LIVE' | 'UNAVAILABLE';
+  provider: string;
+  statusNote: string;
+  fetchedAt: string;
+  rawMetar: string | null;
+  flightCategory: string | null;
+  condition: string | null;
+  description: string | null;
+  tempC: number | null;
+  dewpointC: number | null;
+  humidityPct: number | null;
+  windSpeedKts: number | null;
+  windSpeedMs: number | null;
+  windDeg: number | null;
+  visibilityKm: number | null;
+  visibilityM: number | null;
+  pressureHpa: number | null;
+  cloudsSummary: string | null;
+}
+
+export interface LiveAirspacePayload {
+  airportCode: string;
+  icaoCode: string;
+  city: string;
+  radiusNm: number;
+  dataSource: 'LIVE' | 'UNAVAILABLE';
+  provider: string;
+  statusNote: string;
+  fetchedAt: string;
+  aircraftCount: number;
+  airborneCount: number;
+  groundCount: number;
+  flights: LiveAirspaceFlight[];
+  weather: LiveWeatherTelemetry;
+}
+
 export type AppView =
   | 'overview'
   | 'airports'

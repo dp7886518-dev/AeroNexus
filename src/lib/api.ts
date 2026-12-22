@@ -8,19 +8,96 @@ import type {
   FlightInstructionStatus,
   FlightInstructionType,
   FlightRecord,
+  LiveAirspacePayload,
   UserProfile,
   UserRole,
 } from '../types.ts';
 
-// Session token held strictly in JS memory (never written to localStorage or sessionStorage)
+// Persist 24-hour signed session token + expiry in localStorage so reloads never re-prompt for sign-in
+const SESSION_STORAGE_KEY = 'aeronexus_session_v1';
+
+interface StoredSession {
+  token: string;
+  expiresAt: string;
+  user: UserProfile;
+}
+
 let inMemoryToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
-export function setSessionToken(token: string | null): void {
+function readStorageSession(): StoredSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSession>;
+    if (
+      typeof parsed.token !== 'string' ||
+      !parsed.token ||
+      typeof parsed.expiresAt !== 'string' ||
+      !parsed.user ||
+      typeof parsed.user.id !== 'string'
+    ) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    const expMs = Date.parse(parsed.expiresAt);
+    if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed as StoredSession;
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredSession(): StoredSession | null {
+  const session = readStorageSession();
+  if (session) {
+    inMemoryToken = session.token;
+  }
+  return session;
+}
+
+export function setSessionToken(
+  token: string | null,
+  expiresAt?: string | null,
+  user?: UserProfile | null
+): void {
   inMemoryToken = token;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!token) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    if (expiresAt && user) {
+      const payload: StoredSession = { token, expiresAt, user };
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+    } else {
+      const existing = readStorageSession();
+      if (existing && existing.user) {
+        window.localStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({
+            token,
+            expiresAt: expiresAt || existing.expiresAt,
+            user: user || existing.user,
+          })
+        );
+      }
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions
+  }
 }
 
 export function getSessionToken(): string | null {
+  if (!inMemoryToken) {
+    const stored = readStorageSession();
+    if (stored) inMemoryToken = stored.token;
+  }
   return inMemoryToken;
 }
 
@@ -44,8 +121,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
   const hasExplicitAuth = headers.has('Authorization');
-  if (inMemoryToken && !hasExplicitAuth) {
-    headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  const activeToken = getSessionToken();
+  if (activeToken && !hasExplicitAuth) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
   const res = await fetch(`/api${path}`, {
@@ -56,7 +134,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    if (res.status === 401 && inMemoryToken && !hasExplicitAuth && unauthorizedHandler) {
+    if (res.status === 401 && activeToken && !hasExplicitAuth && unauthorizedHandler) {
       unauthorizedHandler();
     }
     throw new ApiError(
@@ -131,6 +209,14 @@ export const api = {
       phase: number;
       phaseLabel: string;
       database: { engine: string; postgresReadySchema: boolean; airports: number; flights: number };
+      services?: {
+        sessionTtlHours: number;
+        adsbRadar: string;
+        metarWeather: string;
+        geminiConfigured: boolean;
+        twilioConfigured: boolean;
+        openWeatherConfigured: boolean;
+      };
     }>('/health'),
 
   authStatus: () => request<AuthStatus>('/auth/status'),
@@ -183,7 +269,7 @@ export const api = {
     }),
 
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
-  me: () => request<{ user: UserProfile }>('/auth/me'),
+  me: () => request<{ user: UserProfile; expiresAt?: string | null }>('/auth/me'),
 
   listUsers: () => request<{ users: UserProfile[] }>('/users'),
   createUser: (payload: {
@@ -284,6 +370,16 @@ export const api = {
       `/airports/${encodeURIComponent(code)}/feeds/refresh`,
       { method: 'POST' }
     ),
+
+  getLiveAirspace: (code: string, options?: { force?: boolean; radiusNm?: number }) => {
+    const qs = new URLSearchParams();
+    if (options?.force) qs.set('force', '1');
+    if (options?.radiusNm) qs.set('radiusNm', String(options.radiusNm));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LiveAirspacePayload>(
+      `/airports/${encodeURIComponent(code)}/live-airspace${suffix}`
+    );
+  },
 
   listAgentRuns: (code: string) =>
     request<{ geminiConfigured: boolean; runs: AgentRunRecord[] }>(

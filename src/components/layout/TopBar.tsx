@@ -43,10 +43,18 @@ export function TopBar({
   const [hubSearch, setHubSearch] = useState('');
   const [hubRegion, setHubRegion] = useState<'ALL' | 'INDIA' | 'INTERNATIONAL'>('ALL');
   const [sessionRemainingMs, setSessionRemainingMs] = useState<number | null>(null);
+  const [utcClock, setUtcClock] = useState<string>(() => new Date().toISOString().slice(11, 19));
   const expiredFiredRef = useRef(false);
   const notifRef = useRef<HTMLDivElement | null>(null);
   const hubRef = useRef<HTMLDivElement | null>(null);
   const hubSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const tickUtc = () => setUtcClock(new Date().toISOString().slice(11, 19));
+    tickUtc();
+    const utcTimer = window.setInterval(tickUtc, 1000);
+    return () => window.clearInterval(utcTimer);
+  }, []);
 
   useEffect(() => {
     expiredFiredRef.current = false;
@@ -178,8 +186,16 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Session expiry, Airport switcher + Global Hub dropdown, search trigger, notifications, refresh, profile */}
+      {/* Right: UTC ops clock, Session expiry, Airport switcher + Global Hub dropdown, search trigger, notifications, refresh, profile */}
       <div className="flex items-center gap-2 shrink-0">
+        <div
+          title="Coordinated Universal Time (AOCC Zulu Clock)"
+          className="hidden 2xl:inline-flex h-9 px-2.5 rounded-lg border border-[#1D2B44] bg-[#0D1422] items-center gap-1.5 text-xs font-mono tabular-nums whitespace-nowrap shrink-0 text-[#22C98A]"
+        >
+          <span className="text-[10px] text-[#91A0B5]">UTC</span>
+          <span>{utcClock}Z</span>
+        </div>
+
         {sessionTiming && (
           <div
             title={sessionTiming.title}

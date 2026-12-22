@@ -21,16 +21,24 @@ import {
   Bot,
   Box,
   Clock,
+  CloudSun,
   GitBranch,
   Map as MapIcon,
   Maximize2,
+  Navigation,
   Plane,
   RefreshCw,
   ShieldCheck,
   Users,
 } from 'lucide-react';
 import { api, type AgentRunRecord, type RecoveryPlanRecord } from '../../lib/api.ts';
-import type { AirportRecord, AppView, AuditLogRecord, DashboardPayload } from '../../types.ts';
+import type {
+  AirportRecord,
+  AppView,
+  AuditLogRecord,
+  DashboardPayload,
+  LiveAirspacePayload,
+} from '../../types.ts';
 import { MetricCard } from '../common/MetricCard.tsx';
 import { ErrorBoundary } from '../common/ErrorBoundary.tsx';
 import { flightStatusClass, severityTextClass } from '../common/StatusText.tsx';
@@ -60,6 +68,21 @@ export function OverviewDashboard({
   const [recentRun, setRecentRun] = useState<AgentRunRecord | null>(null);
   const [recentPlans, setRecentPlans] = useState<RecoveryPlanRecord[]>([]);
   const [activityLogs, setActivityLogs] = useState<AuditLogRecord[]>([]);
+  const [liveAirspace, setLiveAirspace] = useState<LiveAirspacePayload | null>(null);
+  const [liveRadarLoading, setLiveRadarLoading] = useState(false);
+
+  const fetchLiveAirspace = async (code: string, force = false) => {
+    if (!code) return;
+    if (force) setLiveRadarLoading(true);
+    try {
+      const res = await api.getLiveAirspace(code, { force, radiusNm: 150 });
+      setLiveAirspace(res);
+    } catch {
+      // keep previous snapshot on transient upstream hiccup
+    } finally {
+      setLiveRadarLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!airportCode) return;
@@ -81,6 +104,16 @@ export function OverviewDashboard({
       active = false;
     };
   }, [airportCode, data?.generatedAt]);
+
+  useEffect(() => {
+    if (!airportCode) return;
+    setLiveRadarLoading(true);
+    void fetchLiveAirspace(airportCode, false);
+    const timer = window.setInterval(() => {
+      void fetchLiveAirspace(airportCode, false);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [airportCode]);
 
   if (loading && !data) {
     return (
@@ -289,6 +322,134 @@ export function OverviewDashboard({
           </div>
         </div>
       </motion.section>
+
+      {/* AOCC Live METAR & Real-Time Present Airborne Radar Strip */}
+      <section aria-label="Live METAR and real-time airspace radar" className="anx-panel rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#1D2B44]">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <CloudSun className="w-4 h-4 text-[#00D9FF] shrink-0" />
+              <span className="text-[#F4F7FC] font-semibold">
+                {airport.icaoCode} Live METAR &amp; Radar
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                  liveAirspace?.weather.flightCategory === 'VFR'
+                    ? 'bg-[#22C98A]/15 text-[#22C98A]'
+                    : liveAirspace?.weather.flightCategory === 'IFR' ||
+                      liveAirspace?.weather.flightCategory === 'LIFR'
+                    ? 'bg-[#FF5268]/15 text-[#FF98A5]'
+                    : 'bg-[#00D9FF]/15 text-[#00D9FF]'
+                }`}
+              >
+                {liveAirspace?.weather.flightCategory || liveAirspace?.weather.condition || 'CHECKING'}
+              </span>
+              <span className="text-[#91A0B5]">
+                {liveAirspace?.provider ? `${liveAirspace.provider} · 150 NM` : 'ADS-B Radar'}
+              </span>
+            </div>
+            <p className="text-xs font-mono text-[#CBD6E6] truncate">
+              {liveAirspace?.weather.rawMetar ||
+                liveAirspace?.weather.statusNote ||
+                'Fetching live official aviation weather & transponder tracks...'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono shrink-0">
+            <div>
+              <span className="text-[#91A0B5] block text-[10px]">WIND</span>
+              <span className="text-[#F4F7FC]">
+                {liveAirspace?.weather.windDeg ?? 'VRB'}° / {liveAirspace?.weather.windSpeedKts ?? '—'} kt
+              </span>
+            </div>
+            <div>
+              <span className="text-[#91A0B5] block text-[10px]">TEMP / DEW</span>
+              <span className="text-[#F4F7FC]">
+                {liveAirspace?.weather.tempC ?? '—'}°C / {liveAirspace?.weather.dewpointC ?? '—'}°C
+              </span>
+            </div>
+            <div>
+              <span className="text-[#91A0B5] block text-[10px]">VISIBILITY</span>
+              <span className="text-[#F4F7FC]">
+                {liveAirspace?.weather.visibilityKm ?? '—'} km
+              </span>
+            </div>
+            <div>
+              <span className="text-[#91A0B5] block text-[10px]">QNH</span>
+              <span className="text-[#F4F7FC]">
+                {liveAirspace?.weather.pressureHpa ?? '—'} hPa
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchLiveAirspace(airport.iataCode, true)}
+                disabled={liveRadarLoading}
+                className="h-8 px-2.5 rounded-lg bg-[#0D1422] hover:bg-[#162338] border border-[#1D2B44] text-[#00D9FF] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${liveRadarLoading ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('flights')}
+                className="h-8 px-3 rounded-lg bg-[#22C98A]/15 hover:bg-[#22C98A]/25 border border-[#22C98A]/45 text-[#22C98A] font-sans font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Live Radar ({liveAirspace?.airborneCount ?? 0})</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {liveAirspace && liveAirspace.flights.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+            {liveAirspace.flights
+              .filter((f) => !f.onGround)
+              .slice(0, 6)
+              .map((f) => (
+                <button
+                  key={f.icao24}
+                  type="button"
+                  onClick={() => onNavigate('flights')}
+                  className="text-left rounded-xl bg-[#070B14] hover:bg-[#111C2D] border border-[#1D2B44] hover:border-[#00D9FF]/50 p-3 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 font-mono text-xs">
+                    <span className="font-semibold text-[#F4F7FC] truncate">{f.callsign}</span>
+                    <span className="text-[10px] text-[#22C98A] shrink-0">
+                      {f.distanceNm !== null ? `${f.distanceNm} NM` : f.flightPhase}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] font-mono text-[#91A0B5] truncate">
+                    {f.aircraftType || f.registration || f.icao24.toUpperCase()} · {f.flightPhase}
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-[#CBD6E6]">
+                    <span>
+                      {f.altitudeFt !== null
+                        ? f.altitudeFt >= 18000
+                          ? `FL${Math.round(f.altitudeFt / 100)}`
+                          : `${f.altitudeFt.toLocaleString()} ft`
+                        : '—'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#00D9FF]">
+                      <Navigation
+                        className="w-2.5 h-2.5"
+                        style={{ transform: `rotate(${f.headingDeg ?? 0}deg)` }}
+                      />
+                      <span>{f.groundSpeedKts ?? '—'} kt</span>
+                    </span>
+                  </div>
+                </button>
+              ))}
+          </div>
+        ) : (
+          <div className="text-xs font-mono text-[#91A0B5]">
+            {liveRadarLoading
+              ? `Scanning real-time transponders within 150 NM of ${airport.iataCode}...`
+              : liveAirspace?.statusNote || `No real-time airborne tracks reported in range right now.`}
+          </div>
+        )}
+      </section>
 
       {/* Row 1 KPI Cards (4) */}
       <section aria-label="Flight movement metrics" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

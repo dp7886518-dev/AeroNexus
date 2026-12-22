@@ -708,7 +708,10 @@ router.post('/auth/logout', requireAuth, (req: AuthedRequest, res) => {
 
 // Current authenticated user
 router.get('/auth/me', requireAuth, (req: AuthedRequest, res) => {
-  res.json({ user: req.user });
+  res.json({
+    user: req.user,
+    expiresAt: req.sessionExpiresAt || null,
+  });
 });
 
 // Admin: list users

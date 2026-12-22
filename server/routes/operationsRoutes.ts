@@ -5,7 +5,7 @@ import { writeAuditLog } from '../audit.ts';
 import { requireAuth, requireRole, type AuthedRequest } from '../auth.ts';
 import { normalizeAirportCode, sanitizeText } from '../security.ts';
 import { runDisruptionDetection, simulateScenario, type ScenarioKind } from '../services/disruptionDetector.ts';
-import { fetchOpenSkySnapshot, fetchWeatherSnapshot } from '../services/externalFeeds.ts';
+import { fetchLiveAirspaceSnapshot } from '../services/externalFeeds.ts';
 
 const router = Router();
 
@@ -524,7 +524,27 @@ router.post('/airports/:code/simulate', requireAuth, requireRole(['admin', 'duty
   res.json(result);
 });
 
-// External live feeds refresh (OpenSky + OpenWeatherMap)
+// Real-time live airspace traffic (flights currently travelling now) + live METAR weather
+router.get('/airports/:code/live-airspace', requireAuth, async (req, res) => {
+  const code = normalizeAirportCode(req.params.code);
+  if (!code) {
+    res.status(400).json({ error: 'Invalid airport code.' });
+    return;
+  }
+
+  const force = req.query.force === '1' || req.query.force === 'true';
+  const radiusRaw = Number(req.query.radiusNm);
+  const radiusNm = Number.isFinite(radiusRaw) ? radiusRaw : 120;
+
+  try {
+    const live = await fetchLiveAirspaceSnapshot(code, { force, radiusNm });
+    res.json(live);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to fetch live airspace traffic.' });
+  }
+});
+
+// External live feeds refresh (ADS-B / OpenSky + AviationWeather METAR)
 router.post('/airports/:code/feeds/refresh', requireAuth, async (req: AuthedRequest, res) => {
   const code = normalizeAirportCode(req.params.code);
   if (!code) {
@@ -533,10 +553,20 @@ router.post('/airports/:code/feeds/refresh', requireAuth, async (req: AuthedRequ
   }
 
   try {
-    const [openSky, weather] = await Promise.all([
-      fetchOpenSkySnapshot(code),
-      fetchWeatherSnapshot(code),
-    ]);
+    const live = await fetchLiveAirspaceSnapshot(code, { force: true });
+    const openSky = {
+      dataSource: live.dataSource,
+      statusNote: live.statusNote,
+      fetchedAt: live.fetchedAt,
+      payload: {
+        provider: live.provider,
+        aircraftCount: live.aircraftCount,
+        airborneCount: live.airborneCount,
+        groundCount: live.groundCount,
+        states: live.flights,
+      },
+    };
+    const weather = live.weather;
 
     writeAuditLog({
       actorUserId: req.user?.id,
@@ -545,7 +575,7 @@ router.post('/airports/:code/feeds/refresh', requireAuth, async (req: AuthedRequ
       action: 'EXTERNAL_FEEDS_REFRESHED',
       entityType: 'EXTERNAL_FEED',
       entityId: code,
-      details: { openSky: openSky.dataSource, weather: weather.dataSource },
+      details: { openSky: openSky.dataSource, weather: weather.dataSource, airborne: live.airborneCount },
     });
 
     res.json({ openSky, weather });

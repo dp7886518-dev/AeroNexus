@@ -242,7 +242,7 @@ export function DigitalTwinPage({
               <div className="space-y-4">
                 <div className="anx-panel rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-display font-semibold text-[#F4F7FC]">OpenSky Network</h3>
+                    <h3 className="text-sm font-display font-semibold text-[#F4F7FC]">Live ADS-B Radar</h3>
                     <span className="text-[11px] font-mono text-[#00D9FF]">
                       {twin.feeds.openSky?.dataSource || 'NOT_FETCHED'}
                     </span>
@@ -252,25 +252,34 @@ export function DigitalTwinPage({
                   </p>
                   {twin.feeds.openSky?.dataSource === 'LIVE' && (
                     <p className="mt-2 text-xs font-mono text-[#22C98A] tabular-nums">
-                      {String(twin.feeds.openSky.payload.aircraftCount ?? 0)} active tracks in sector
+                      {String(twin.feeds.openSky.payload.airborneCount ?? twin.feeds.openSky.payload.aircraftCount ?? 0)} airborne tracks in sector
                     </p>
                   )}
                 </div>
 
                 <div className="anx-panel rounded-xl p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-display font-semibold text-[#F4F7FC]">OpenWeatherMap</h3>
+                    <h3 className="text-sm font-display font-semibold text-[#F4F7FC]">Aviation METAR &amp; Weather</h3>
                     <span className="text-[11px] font-mono text-[#00D9FF]">
                       {twin.feeds.weather?.dataSource || 'NOT_FETCHED'}
                     </span>
                   </div>
                   <p className="mt-2 text-xs text-[#91A0B5] leading-relaxed">
-                    {twin.feeds.weather?.statusNote || 'Click "Refresh Live Feeds" to pull surface weather when OPENWEATHER_API_KEY is configured.'}
+                    {twin.feeds.weather?.statusNote || 'Click "Refresh Live Feeds" to pull official METAR and surface weather.'}
                   </p>
                   {twin.feeds.weather?.dataSource === 'LIVE' && (
-                    <p className="mt-2 text-xs font-mono text-[#22C98A] tabular-nums">
-                      {String(twin.feeds.weather.payload.tempC ?? '—')}°C · {String(twin.feeds.weather.payload.condition ?? '')}
-                    </p>
+                    <div className="mt-2 space-y-1 text-xs font-mono text-[#22C98A] tabular-nums">
+                      <p>
+                        {String(twin.feeds.weather.payload.flightCategory || twin.feeds.weather.payload.condition || 'LIVE')} ·{' '}
+                        {String(twin.feeds.weather.payload.tempC ?? '—')}°C · Wind{' '}
+                        {String(twin.feeds.weather.payload.windSpeedKts ?? '—')} kt
+                      </p>
+                      {Boolean(twin.feeds.weather.payload.rawMetar) && (
+                        <p className="text-[11px] text-[#CBD6E6] break-all">
+                          {String(twin.feeds.weather.payload.rawMetar)}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

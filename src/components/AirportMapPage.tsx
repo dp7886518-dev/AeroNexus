@@ -12,7 +12,7 @@ import {
 } from '@vis.gl/react-google-maps';
 import { Crosshair, Globe2, MapPin, Search } from 'lucide-react';
 import { api, ApiError, type DigitalTwinPayload } from '../lib/api.ts';
-import type { AirportRecord } from '../types.ts';
+import type { AirportRecord, LiveAirspacePayload } from '../types.ts';
 import { LeafletAirportMap } from './LeafletAirportMap.tsx';
 
 interface AirportMapPageProps {
@@ -79,6 +79,7 @@ export function AirportMapPage({ airportCode, airports, onSelectAirport }: Airpo
   );
 
   const [twin, setTwin] = useState<DigitalTwinPayload | null>(null);
+  const [liveAirspace, setLiveAirspace] = useState<LiveAirspacePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mapTypeId, setMapTypeId] = useState<'hybrid' | 'satellite' | 'roadmap'>('roadmap');
   const [regionFilter, setRegionFilter] = useState<RegionFilter>('ALL');
@@ -90,7 +91,7 @@ export function AirportMapPage({ airportCode, airports, onSelectAirport }: Airpo
     zoom: 2.6,
   });
 
-  // Load gate & OpenSky tracks for the active hub
+  // Load gate & live radar tracks for the active hub
   useEffect(() => {
     let active = true;
     setError(null);
@@ -102,8 +103,24 @@ export function AirportMapPage({ airportCode, airports, onSelectAirport }: Airpo
       .catch((err) => {
         if (active) setError(err instanceof ApiError ? err.message : 'Unable to load map data.');
       });
+
+    const loadRadar = () => {
+      api
+        .getLiveAirspace(airportCode, { radiusNm: 150 })
+        .then((res) => {
+          if (active) setLiveAirspace(res);
+        })
+        .catch(() => {
+          // keep previous radar snapshot on transient error
+        });
+    };
+
+    loadRadar();
+    const timer = window.setInterval(loadRadar, 20_000);
+
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, [airportCode]);
 
@@ -189,16 +206,34 @@ export function AirportMapPage({ airportCode, airports, onSelectAirport }: Airpo
     ? (twin!.feeds.openSky!.payload.states as Array<Record<string, unknown>>)
     : [];
 
-  const skyMarkers: MarkerSelection[] = rawSkyStates
-    .filter((s) => typeof s.latitude === 'number' && typeof s.longitude === 'number')
-    .map((s, idx) => ({
-      id: `sky-${String(s.icao24 || idx)}`,
-      position: { lat: Number(s.latitude), lng: Number(s.longitude) },
-      title: `Track ${String(s.callsign || 'UNKNOWN')}`,
-      subtitle: s.onGround ? 'On Ground' : 'Airborne',
-      detail: `Altitude: ${String(s.altitudeM ?? '—')} m · Origin: ${String(s.originCountry || '—')}`,
-      sourceLabel: 'LIVE',
-    }));
+  const liveFlightsForMap = liveAirspace?.flights || [];
+
+  const skyMarkers: MarkerSelection[] =
+    liveFlightsForMap.length > 0
+      ? liveFlightsForMap
+          .filter((f) => typeof f.latitude === 'number' && typeof f.longitude === 'number')
+          .map((f) => ({
+            id: `live-${f.icao24}`,
+            position: { lat: Number(f.latitude), lng: Number(f.longitude) },
+            title: `${f.callsign}${f.aircraftType ? ` (${f.aircraftType})` : ''}`,
+            subtitle: `${f.flightPhase.replace('_', ' ')} · ${
+              f.altitudeFt !== null ? `${f.altitudeFt.toLocaleString()} ft` : 'Ground'
+            } · ${f.groundSpeedKts ?? '—'} kt`,
+            detail: `HDG ${f.headingDeg ?? '—'}° · Dist ${f.distanceNm ?? '—'} NM · SQK ${
+              f.squawk || '----'
+            } · ${f.sourceFeed}`,
+            sourceLabel: 'LIVE',
+          }))
+      : rawSkyStates
+          .filter((s) => typeof s.latitude === 'number' && typeof s.longitude === 'number')
+          .map((s, idx) => ({
+            id: `sky-${String(s.icao24 || idx)}`,
+            position: { lat: Number(s.latitude), lng: Number(s.longitude) },
+            title: `Track ${String(s.callsign || 'UNKNOWN')}`,
+            subtitle: s.onGround ? 'On Ground' : 'Airborne',
+            detail: `Altitude: ${String(s.altitudeM ?? '—')} m · Origin: ${String(s.originCountry || '—')}`,
+            sourceLabel: 'LIVE',
+          }));
 
   return (
     <div className="space-y-5">
@@ -333,7 +368,7 @@ export function AirportMapPage({ airportCode, airports, onSelectAirport }: Airpo
           </span>
           <span className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-cyan-300 inline-block" />
-            Live OpenSky ({skyMarkers.length})
+            Live Radar ({skyMarkers.length})
           </span>
         </div>
       </div>

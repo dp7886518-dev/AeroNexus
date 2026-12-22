@@ -7,7 +7,7 @@ export const APP_CONFIG = {
     process.env.VERCEL ? '/tmp' : process.cwd(),
     process.env.DATABASE_PATH?.trim() || (process.env.VERCEL ? 'aeronexus.db' : './data/aeronexus.db')
   ),
-  sessionTtlHours: Math.max(1, Math.min(168, Number(process.env.SESSION_TTL_HOURS || 24))),
+  sessionTtlHours: Math.max(24, Math.min(168, Number(process.env.SESSION_TTL_HOURS || 24))),
   sessionSecret: (process.env.SESSION_SECRET || '').trim(),
   adminBootstrapPasscode: (process.env.ADMIN_BOOTSTRAP_PASSCODE || '').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),

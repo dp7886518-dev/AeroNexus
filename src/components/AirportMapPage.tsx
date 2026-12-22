@@ -13,6 +13,7 @@ import {
 import { Crosshair, Globe2, MapPin, Search } from 'lucide-react';
 import { api, ApiError, type DigitalTwinPayload } from '../lib/api.ts';
 import type { AirportRecord } from '../types.ts';
+import { LeafletAirportMap } from './LeafletAirportMap.tsx';
 
 interface AirportMapPageProps {
   airportCode: string;
@@ -344,10 +345,20 @@ export function AirportMapPage({ airportCode, airports, onSelectAirport }: Airpo
       )}
 
       {!MAPS_API_KEY ? (
-        <div className="rounded-xl bg-[#0D1422] border border-amber-800/60 p-8 text-sm text-amber-200">
-          Google Maps API key (<code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>) is not
-          available yet. Refresh the preview after enabling Google Maps in Settings.
-        </div>
+        <LeafletAirportMap
+          center={cameraProps.center ?? WORLD_CENTER}
+          zoom={cameraProps.zoom ?? 2.6}
+          mapTypeId={mapTypeId}
+          airportCode={airportCode}
+          primaryCodes={PRIMARY_CODES}
+          visibleAirports={visibleAirports}
+          gateMarkers={gateMarkers}
+          skyMarkers={skyMarkers}
+          selectedMarker={selectedMarker}
+          onSelectMarker={setSelectedMarker}
+          onSelectAirport={onSelectAirport}
+          onFocusAirport={(ap) => focusPreset('HUB', ap)}
+        />
       ) : (
         <APIProvider apiKey={MAPS_API_KEY} language="en" region="IN" libraries={['marker']}>
           <MapsStatusBanner />

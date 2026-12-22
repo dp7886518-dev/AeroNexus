@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createApiApp } from '../server/app.ts';
+import { createApiApp } from './app.ts';
 
 function normalizeApiUrl(rawUrl: string | undefined): string {
   const url = new URL(rawUrl || '/', 'http://localhost');
 
-  if (url.pathname === '/api/index' && url.searchParams.has('__route')) {
+  if ((url.pathname === '/api/index' || url.pathname === '/api/index.mjs') && url.searchParams.has('__route')) {
     const requestedRoute = url.searchParams.get('__route') || '/api';
     url.searchParams.delete('__route');
 

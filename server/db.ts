@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_CONFIG } from './config.ts';
 import { applyExtendedSchemaAndSeed } from './dbExtensions.ts';
-import { ensureGlobalAirportsSeeded } from './data/seedGlobalAirports.ts';
+import { ensureGlobalAirportsSeeded } from './globalAirportsSeed.ts';
 
 let dbInstance: DatabaseSync | null = null;
 

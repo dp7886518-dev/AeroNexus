@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
+import { formatIstClock } from '../lib/time.ts';
 import type {
   FlightInstructionRecord,
   FlightRecord,
@@ -460,7 +461,7 @@ export function FlightsPage({ airportCode }: FlightsPageProps) {
             </div>
             {liveAirspace?.fetchedAt && (
               <span className="text-[11px] font-mono text-[#91A0B5]">
-                Updated {new Date(liveAirspace.fetchedAt).toLocaleTimeString()}
+                Updated {formatIstClock(liveAirspace.fetchedAt)} IST
               </span>
             )}
           </div>

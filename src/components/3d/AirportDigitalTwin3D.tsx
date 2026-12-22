@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DigitalTwinPayload } from '../../lib/api.ts';
+import { formatIstClock } from '../../lib/time.ts';
 import {
   afterDraw,
   createStudioEnvironment,
@@ -178,6 +179,14 @@ export default function AirportDigitalTwin3D({
   const [showDisruptions, setShowDisruptions] = useState(true);
   const [autoRotate, setAutoRotate] = useState(false);
   const [selectedAsset, setSelectedAsset] = useState<SelectedAsset | null>(null);
+  const [istClock, setIstClock] = useState<string>(() => formatIstClock());
+
+  useEffect(() => {
+    const tick = () => setIstClock(formatIstClock());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const layerStateRef = useRef({ showRoutes, showVehicles, showDisruptions, autoRotate });
   const cameraTargetRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3; active: boolean }>({
@@ -983,6 +992,8 @@ export default function AirportDigitalTwin3D({
           <span>{airportCode} Architectural Digital Twin</span>
           <span className="text-[#4E6485]">·</span>
           <span className="text-[#CBD6E6] uppercase">{lightingPreset}</span>
+          <span className="text-[#4E6485]">·</span>
+          <span className="text-[#22C98A] tabular-nums">{istClock} IST</span>
         </div>
         <div className="mt-0.5 text-[11px] text-[#91A0B5]">
           Drag to orbit · Scroll to zoom · Click stand or aircraft to inspect

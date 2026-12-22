@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api.ts';
+import { formatIstDateTime } from '../../lib/time.ts';
 import type { ShiftBriefingPayload, UserProfile } from '../../types.ts';
 import { useToast } from '../common/ToastProvider.tsx';
 
@@ -64,7 +65,7 @@ export function TurnaroundAndHandoverPanel({
     if (!briefing) return;
     const lines = [
       `AERONEXUS AOCC SHIFT BRIEFING · ${briefing.airportCode} (${briefing.icaoCode})`,
-      `Compiled UTC: ${briefing.generatedAt}`,
+      `Compiled IST: ${formatIstDateTime(briefing.generatedAt)}`,
       `Weather: ${briefing.weatherSummary.flightCategory} · ${briefing.weatherSummary.rawMetar || briefing.weatherSummary.windLabel}`,
       `Flights: ${briefing.watchMetrics.totalFlights} total / ${briefing.watchMetrics.delayedFlights} delayed`,
       `Disruptions: ${briefing.watchMetrics.activeDisruptions} open (${briefing.watchMetrics.criticalDisruptions} critical)`,
@@ -248,7 +249,7 @@ export function TurnaroundAndHandoverPanel({
                 {briefing.lastHandover ? (
                   <div className="text-[#CBD6E6]">
                     <span className="font-mono text-[#22C98A]">{briefing.lastHandover.actorEmail}</span>{' '}
-                    · {new Date(briefing.lastHandover.createdAt).toLocaleString()}
+                    · {formatIstDateTime(briefing.lastHandover.createdAt)}
                   </div>
                 ) : (
                   <div className="text-[#6B7E99]">No shift handover logged for {airportCode} yet.</div>

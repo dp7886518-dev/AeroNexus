@@ -32,6 +32,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api, type AgentRunRecord, type RecoveryPlanRecord } from '../../lib/api.ts';
+import { formatIstShortTime } from '../../lib/time.ts';
 import type {
   AirportRecord,
   AppView,
@@ -816,7 +817,7 @@ export function OverviewDashboard({
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[#00D9FF] truncate">{log.action}</span>
                     <span className="font-mono text-[10px] text-[#91A0B5] tabular-nums shrink-0">
-                      {new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatIstShortTime(log.createdAt)} IST
                     </span>
                   </div>
                   <div className="text-[11px] text-[#91A0B5] truncate mt-0.5">

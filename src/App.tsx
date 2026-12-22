@@ -100,7 +100,6 @@ function AeroNexusShell() {
     setBootError(null);
     try {
       const status = await api.authStatus();
-      setAuthStatus(status);
       const stored = getStoredSession();
       if (stored) {
         try {
@@ -117,6 +116,7 @@ function AeroNexusShell() {
           }
         }
       }
+      setAuthStatus(status);
     } catch (err) {
       setBootError(err instanceof ApiError ? err.message : 'Unable to reach AeroNexus backend API.');
     }
@@ -141,17 +141,19 @@ function AeroNexusShell() {
         });
       }
     } catch (err) {
-      console.error('Failed to load airports:', err);
+      if (!(err instanceof ApiError && (err.status === 401 || err.status === 403))) {
+        console.error('Failed to load airports:', err);
+      }
     } finally {
       setAirportsReady(true);
     }
   }, [user]);
 
   useEffect(() => {
-    if (user) {
+    if (user && authStatus) {
       void loadAirports();
     }
-  }, [user, loadAirports]);
+  }, [user, authStatus, loadAirports]);
 
   const loadDashboard = useCallback(async () => {
     if (!user || !activeAirportCode) return;

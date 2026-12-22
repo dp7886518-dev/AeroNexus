@@ -49,6 +49,23 @@ export function getSessionSigningSecret(): string {
   }
   if (cachedAutoSecret) return cachedAutoSecret;
 
+  const envFallbackSeed =
+    process.env.VERCEL_PROJECT_ID ||
+    process.env.VERCEL_GIT_REPO_ID ||
+    process.env.APP_URL ||
+    process.env.GEMINI_API_KEY ||
+    '';
+
+  // On ephemeral serverless containers (e.g. Vercel without explicit SESSION_SECRET),
+  // derive a stable key from deployment env vars so 24h tokens survive cold instances.
+  if (process.env.VERCEL && envFallbackSeed) {
+    cachedAutoSecret = crypto
+      .createHmac('sha256', envFallbackSeed)
+      .update('aeronexus-session-secret-v1')
+      .digest('base64url');
+    return cachedAutoSecret;
+  }
+
   const db = getDb();
   const existing = db
     .prepare('SELECT value FROM server_meta WHERE key = ?')
@@ -59,7 +76,13 @@ export function getSessionSigningSecret(): string {
     return existing.value;
   }
 
-  const generated = crypto.randomBytes(32).toString('base64url');
+  const generated = envFallbackSeed
+    ? crypto
+        .createHmac('sha256', envFallbackSeed)
+        .update('aeronexus-session-secret-v1')
+        .digest('base64url')
+    : crypto.randomBytes(32).toString('base64url');
+
   db.prepare(`
     INSERT OR IGNORE INTO server_meta (key, value, updated_at)
     VALUES (?, ?, ?)

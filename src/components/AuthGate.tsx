@@ -17,6 +17,7 @@ import { api, ApiError, setSessionToken } from '../lib/api.ts';
 import {
   clearGmailToken,
   connectGmailAccount,
+  describeGmailAuthError,
   disconnectGmailAccount,
   getGmailAccessToken,
   initGmailAuth,
@@ -164,10 +165,8 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
         setEmail(user.email);
       }
       setGmailNotice(`Gmail connected (${connectedAddress}). Ready to send your recovery OTP.`);
-    } catch {
-      setGmailNotice(
-        'Google sign-in was cancelled or blocked. Allow pop-ups and grant Gmail send permission to continue.'
-      );
+    } catch (err) {
+      setGmailNotice(describeGmailAuthError(err));
     } finally {
       setConnectingGmail(false);
     }

@@ -82,3 +82,29 @@ export async function disconnectGmailAccount(): Promise<void> {
     // Ignore sign-out errors during cleanup
   });
 }
+
+export function describeGmailAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+      ? err.code
+      : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Domain "${host}" is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+    case 'auth/operation-not-allowed':
+      return 'Google sign-in is disabled in Firebase Authentication. Enable Google under Firebase Console → Authentication → Sign-in method.';
+    case 'auth/popup-blocked':
+      return 'Google sign-in pop-up was blocked by the browser. Allow pop-ups for this site and try again.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in was cancelled before granting Gmail send permission.';
+    default:
+      if (err instanceof Error && err.message.trim()) {
+        return err.message;
+      }
+      return 'Google sign-in was cancelled or blocked. Allow pop-ups and grant Gmail send permission to continue.';
+  }
+}
+

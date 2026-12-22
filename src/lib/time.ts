@@ -6,6 +6,7 @@ const istClockFormatter = new Intl.DateTimeFormat('en-IN', {
   minute: '2-digit',
   second: '2-digit',
   hour12: false,
+  hourCycle: 'h23',
 });
 
 const istTimeShortFormatter = new Intl.DateTimeFormat('en-IN', {
@@ -13,6 +14,7 @@ const istTimeShortFormatter = new Intl.DateTimeFormat('en-IN', {
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
+  hourCycle: 'h23',
 });
 
 const istDateTimeFormatter = new Intl.DateTimeFormat('en-IN', {
@@ -22,6 +24,7 @@ const istDateTimeFormatter = new Intl.DateTimeFormat('en-IN', {
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
+  hourCycle: 'h23',
 });
 
 export function formatIstClock(input: Date | string | number = new Date()): string {

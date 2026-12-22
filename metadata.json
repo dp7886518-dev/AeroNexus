@@ -1,0 +1,6 @@
+{
+  "name": "AeroNexus",
+  "description": "Intelligent Airport Disruption Management and Recovery platform supporting HYD, BOM, and VTZ airports with persistent SQLite operations tracking, role-based access, and audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

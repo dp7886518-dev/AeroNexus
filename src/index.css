@@ -1,0 +1,177 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-obsidian: #070b14;
+  --color-navy-950: #0a101d;
+  --color-navy-900: #0d1422;
+  --color-navy-850: #111c2d;
+  --color-navy-800: #162338;
+  --color-slate-line: #1d2b44;
+  --color-slate-line-strong: #2b3f63;
+
+  --color-aero-blue: #2785ff;
+  --color-aero-cyan: #00d9ff;
+  --color-aero-purple: #8665ff;
+  --color-aero-text: #f4f7fc;
+  --color-aero-muted: #91a0b5;
+  --color-aero-success: #22c98a;
+  --color-aero-warning: #ffb547;
+  --color-aero-danger: #ff5268;
+}
+
+@layer base {
+  html {
+    background-color: #070b14;
+    color: #f4f7fc;
+    font-family: var(--font-sans);
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #070b14;
+    color: #f4f7fc;
+    min-height: 100vh;
+    overflow-x: hidden;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 15% -10%, rgba(39, 133, 255, 0.14), transparent 55%),
+      radial-gradient(ellipse 65% 45% at 90% 0%, rgba(0, 217, 255, 0.09), transparent 50%),
+      radial-gradient(ellipse 55% 40% at 50% 100%, rgba(134, 101, 255, 0.06), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  * {
+    border-color: #1d2b44;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(0, 217, 255, 0.75);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Aviation glass surfaces — never place backdrop-filter directly over an active WebGL canvas */
+.anx-panel {
+  background: linear-gradient(180deg, rgba(17, 28, 45, 0.9) 0%, rgba(13, 20, 34, 0.94) 100%);
+  border: 1px solid rgba(43, 63, 99, 0.55);
+  box-shadow: 0 12px 36px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(244, 247, 252, 0.04);
+}
+
+.anx-panel-interactive {
+  background: linear-gradient(180deg, rgba(17, 28, 45, 0.9) 0%, rgba(13, 20, 34, 0.94) 100%);
+  border: 1px solid rgba(43, 63, 99, 0.55);
+  box-shadow: 0 12px 36px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(244, 247, 252, 0.04);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.anx-panel-interactive:hover {
+  transform: translateY(-2px);
+  border-color: rgba(0, 217, 255, 0.38);
+  box-shadow: 0 18px 42px -18px rgba(0, 217, 255, 0.16), inset 0 1px 0 rgba(244, 247, 252, 0.08);
+}
+
+.anx-overlay-surface {
+  background: rgba(7, 11, 20, 0.86);
+  border: 1px solid rgba(43, 63, 99, 0.75);
+  box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.85);
+}
+
+.anx-grid-pattern {
+  background-image:
+    linear-gradient(rgba(39, 133, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(39, 133, 255, 0.05) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+.anx-perspective {
+  perspective: 1100px;
+}
+
+.anx-depth-card {
+  transform-style: preserve-3d;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease;
+}
+
+.anx-depth-card:hover {
+  transform: translateY(-3px) rotateX(1.5deg) rotateY(-1deg);
+}
+
+@keyframes anxShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.anx-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(17, 28, 45, 0.85) 25%,
+    rgba(30, 48, 76, 0.85) 50%,
+    rgba(17, 28, 45, 0.85) 75%
+  );
+  background-size: 200% 100%;
+  animation: anxShimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes anxFlowDash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.anx-flow-line {
+  stroke-dasharray: 8 10;
+  animation: anxFlowDash 1.4s linear infinite;
+}
+
+/* Custom aviation scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070b14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1d2b44;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2b3f63;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .anx-depth-card:hover,
+  .anx-panel-interactive:hover {
+    transform: none;
+  }
+}

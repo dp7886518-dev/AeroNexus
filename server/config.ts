@@ -1,0 +1,21 @@
+import path from 'node:path';
+
+export const APP_CONFIG = {
+  port: Number(process.env.PORT || 3000),
+  nodeEnv: process.env.NODE_ENV || 'development',
+  databasePath: path.resolve(
+    process.cwd(),
+    process.env.DATABASE_PATH?.trim() || './data/aeronexus.db'
+  ),
+  sessionTtlHours: Math.max(1, Math.min(168, Number(process.env.SESSION_TTL_HOURS || 12))),
+  adminBootstrapPasscode: (process.env.ADMIN_BOOTSTRAP_PASSCODE || '').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  openWeatherApiKey: (process.env.OPENWEATHER_API_KEY || '').trim(),
+  openSkyClientId: (process.env.OPENSKY_CLIENT_ID || '').trim(),
+  openSkyClientSecret: (process.env.OPENSKY_CLIENT_SECRET || '').trim(),
+  twilioAccountSid: (process.env.TWILIO_ACCOUNT_SID || '').trim(),
+  twilioAuthToken: (process.env.TWILIO_AUTH_TOKEN || '').trim(),
+  twilioWhatsAppFrom: (process.env.TWILIO_WHATSAPP_FROM || '').trim(),
+  currentPhase: 5,
+  phaseLabel: 'Phases 1–5 — Full Platform',
+} as const;

@@ -172,7 +172,10 @@ export function CommandSidebar({
           )}
 
           {GROUPS.map((group) => {
-            const items = group.items.filter((item) => !item.adminOnly || user.role === 'admin');
+            const canManageAccess = Boolean(
+              user.isRootOwner || user.canManageAccess || user.role === 'admin'
+            );
+            const items = group.items.filter((item) => !item.adminOnly || canManageAccess);
             if (items.length === 0) return null;
             return (
               <div key={group.heading}>

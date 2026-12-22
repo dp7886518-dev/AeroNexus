@@ -2,6 +2,7 @@ import type {
   AirportRecord,
   AuditLogRecord,
   AuthStatus,
+  CascadeSimulationResult,
   DashboardPayload,
   FlightInstructionPriority,
   FlightInstructionRecord,
@@ -9,6 +10,7 @@ import type {
   FlightInstructionType,
   FlightRecord,
   LiveAirspacePayload,
+  ShiftBriefingPayload,
   UserProfile,
   UserRole,
 } from '../types.ts';
@@ -271,13 +273,15 @@ export const api = {
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   me: () => request<{ user: UserProfile; expiresAt?: string | null }>('/auth/me'),
 
-  listUsers: () => request<{ users: UserProfile[] }>('/users'),
+  listUsers: () =>
+    request<{ users: UserProfile[]; primaryOwnerEmail?: string }>('/users'),
   createUser: (payload: {
     email: string;
     fullName: string;
     password: string;
     role: UserRole;
     assignedAirportCode: string | null;
+    canManageAccess?: boolean;
   }) =>
     request<{ user: UserProfile }>('/users', {
       method: 'POST',
@@ -285,11 +289,20 @@ export const api = {
     }),
   updateUser: (
     id: string,
-    payload: { role?: UserRole; assignedAirportCode?: string | null; isActive?: boolean }
+    payload: {
+      role?: UserRole;
+      assignedAirportCode?: string | null;
+      canManageAccess?: boolean;
+      isActive?: boolean;
+    }
   ) =>
     request<{ user: UserProfile }>(`/users/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  deleteUser: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 
   listAirports: () => request<{ airports: AirportRecord[] }>('/airports'),
@@ -516,5 +529,43 @@ export const api = {
     request<{ ok: boolean; instruction: FlightInstructionRecord }>(
       `/flight-instructions/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+
+  simulateCascade: (
+    code: string,
+    payload: {
+      targetFlightId?: string;
+      addedDelayMinutes?: number;
+      runwayCapacityPct?: number;
+      closedGatesCount?: number;
+    }
+  ) =>
+    request<CascadeSimulationResult>(`/airports/${encodeURIComponent(code)}/cascade-simulation`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyCascadeMitigation: (
+    code: string,
+    payload: {
+      type: 'GATE_SWAP' | 'CREW_STANDBY' | 'SLOT_RECOVERY';
+      flightId?: string;
+      newGateCode?: string;
+      crewId?: string;
+      targetDelayMinutes?: number;
+    }
+  ) =>
+    request<{ ok: boolean; summary: string }>(`/airports/${encodeURIComponent(code)}/cascade-apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getShiftBriefing: (code: string) =>
+    request<ShiftBriefingPayload>(`/airports/${encodeURIComponent(code)}/shift-briefing`),
+
+  signShiftHandover: (code: string, payload: { shiftLabel: string; note: string }) =>
+    request<{ ok: boolean; signedBy: string; shiftLabel: string; note: string; signedAt: string }>(
+      `/airports/${encodeURIComponent(code)}/shift-handover`,
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
 };

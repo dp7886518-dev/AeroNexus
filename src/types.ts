@@ -6,6 +6,8 @@ export interface UserProfile {
   fullName: string;
   role: UserRole;
   assignedAirportCode: string | null;
+  canManageAccess?: boolean;
+  isRootOwner?: boolean;
   isActive: boolean;
   gmailOtpEligible?: boolean;
   lastLoginAt?: string | null;
@@ -15,6 +17,7 @@ export interface UserProfile {
 export interface AuthStatus {
   needsBootstrap: boolean;
   passcodeRequired: boolean;
+  primaryOwnerEmail?: string;
   phase: number;
   phaseLabel: string;
 }
@@ -244,3 +247,144 @@ export type AppView =
   | 'roadmap-whatsapp'
   | 'roadmap-qr'
   | 'roadmap-analytics';
+
+export interface CascadeRippleNode {
+  id: string;
+  kind: 'FLIGHT' | 'TAIL' | 'GATE' | 'CREW' | 'BAGGAGE' | 'PAX';
+  label: string;
+  sublabel: string;
+  severity: 'NOMINAL' | 'WARNING' | 'CRITICAL';
+  impactMinutes?: number;
+}
+
+export interface CascadeRippleEdge {
+  from: string;
+  to: string;
+  reason: string;
+}
+
+export interface CascadeMitigationOption {
+  id: string;
+  type: 'GATE_SWAP' | 'CREW_STANDBY' | 'SLOT_RECOVERY';
+  title: string;
+  detail: string;
+  estimatedMinutesSaved: number;
+  estimatedCostSavedInr: number;
+  payload: {
+    flightId?: string;
+    newGateCode?: string;
+    crewId?: string;
+    targetDelayMinutes?: number;
+  };
+}
+
+export interface CascadeSimulationResult {
+  airportCode: string;
+  generatedAt: string;
+  baselineFlight: {
+    id: string;
+    flightNumber: string;
+    airline: string;
+    route: string;
+    gateCode: string | null;
+    status: string;
+    baseDelayMinutes: number;
+    simulatedTotalDelayMinutes: number;
+    passengerCount: number;
+  } | null;
+  inputs: {
+    addedDelayMinutes: number;
+    runwayCapacityPct: number;
+    closedGatesCount: number;
+  };
+  metrics: {
+    downstreamFlightsHit: number;
+    totalPassengersExposed: number;
+    missedConnectionsCount: number;
+    transferRiskBagsCount: number;
+    fdtlCrewBreachesCount: number;
+    gateConflictsCount: number;
+    estimatedExposureInr: number;
+    recoverableInr: number;
+  };
+  nodes: CascadeRippleNode[];
+  edges: CascadeRippleEdge[];
+  mitigations: CascadeMitigationOption[];
+}
+
+export interface TurnaroundFlightStage {
+  flightId: string;
+  flightNumber: string;
+  airline: string;
+  direction: 'ARRIVAL' | 'DEPARTURE';
+  route: string;
+  aircraftType: string;
+  gateCode: string | null;
+  scheduledTime: string;
+  estimatedTime: string;
+  delayMinutes: number;
+  status: string;
+  turnaroundTargetMin: number;
+  projectedTurnaroundMin: number;
+  slackMinutes: number;
+  slackState: 'NOMINAL' | 'TIGHT' | 'CRITICAL';
+  stages: Array<{
+    name: 'Deplane' | 'Fuel & Clean' | 'Bags & Catering' | 'Boarding';
+    durationMin: number;
+    status: 'DONE' | 'ACTIVE' | 'DELAYED' | 'QUEUED';
+  }>;
+}
+
+export interface ShiftBriefingPayload {
+  airportCode: string;
+  icaoCode: string;
+  airportName: string;
+  generatedAt: string;
+  weatherSummary: {
+    flightCategory: string;
+    rawMetar: string | null;
+    windLabel: string;
+    visibilityKm: number | null;
+    dataSource: string;
+  };
+  watchMetrics: {
+    totalFlights: number;
+    delayedFlights: number;
+    activeDisruptions: number;
+    criticalDisruptions: number;
+    pendingRecoveryPlans: number;
+    unackedInstructions: number;
+    transferRiskBags: number;
+    fdtlNearLimitCrew: number;
+    availableGates: number;
+    totalGates: number;
+  };
+  turnarounds: TurnaroundFlightStage[];
+  criticalAlerts: Array<{
+    id: string;
+    severity: string;
+    title: string;
+    flightNumber: string | null;
+    affectedPassengers: number;
+  }>;
+  pendingPlans: Array<{
+    id: string;
+    title: string;
+    priority: string;
+    createdAt: string;
+  }>;
+  unackedClearances: Array<{
+    id: string;
+    flightNumber: string;
+    instructionType: string;
+    priority: string;
+    message: string;
+    createdAt: string;
+  }>;
+  lastHandover: {
+    actorEmail: string;
+    createdAt: string;
+    note: string;
+    shiftLabel: string;
+  } | null;
+}

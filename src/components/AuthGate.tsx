@@ -454,12 +454,12 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           </h2>
           <p className="mt-2 text-sm text-[#91A0B5] leading-relaxed">
             {isBootstrap
-              ? 'Create the first administrator account for this workspace. Once claimed, setup locks automatically.'
+              ? `Initial command access is restricted to ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'}. Once claimed, setup locks automatically.`
               : step === 'forgot'
-              ? 'Only active @gmail.com accounts added to AeroNexus management can receive a one-time recovery code.'
+              ? 'Only active @gmail.com accounts enabled by the root owner can receive a one-time recovery code.'
               : step === 'otp'
               ? `Enter the 6-digit code emailed to ${otpChallenge?.maskedEmail}. You can also set a new password optionally.`
-              : 'Enter your email and password to enter immediately. Forgot your password? Use Gmail OTP recovery.'}
+              : `Access is restricted to ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'} and accounts authorized by the administrator.`}
           </p>
 
           {sessionNotice && step === 'login' && (
@@ -573,7 +573,11 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="operator@gmail.com"
+                    placeholder={
+                      isBootstrap
+                        ? authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'
+                        : 'dp7886518@gmail.com'
+                    }
                     autoComplete="email"
                     className="w-full h-11 px-3.5 rounded-lg bg-[#070B14] border border-[#1D2B44] text-sm text-[#F4F7FC] placeholder:text-[#5F7390] focus:outline-none focus:border-[#00D9FF] transition-colors"
                   />

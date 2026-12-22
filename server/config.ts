@@ -17,6 +17,12 @@ export const APP_CONFIG = {
   twilioAccountSid: (process.env.TWILIO_ACCOUNT_SID || '').trim(),
   twilioAuthToken: (process.env.TWILIO_AUTH_TOKEN || '').trim(),
   twilioWhatsAppFrom: (process.env.TWILIO_WHATSAPP_FROM || '').trim(),
+  primaryOwnerEmail: (process.env.PRIMARY_ADMIN_EMAIL || 'dp7886518@gmail.com').trim().toLowerCase(),
   currentPhase: 5,
   phaseLabel: 'Phases 1–5 — Full Platform',
 } as const;
+
+export function isRootOwnerEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === APP_CONFIG.primaryOwnerEmail;
+}

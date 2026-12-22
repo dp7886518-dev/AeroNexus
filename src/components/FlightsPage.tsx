@@ -24,6 +24,7 @@ import {
   FlightInstructionModal,
   type FlightInstructionTarget,
 } from './common/FlightInstructionModal.tsx';
+import { PolarRadarScope } from './radar/PolarRadarScope.tsx';
 
 interface FlightsPageProps {
   airportCode: string;
@@ -65,6 +66,7 @@ export function FlightsPage({ airportCode }: FlightsPageProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('LIVE');
   const [radiusNm, setRadiusNm] = useState<number>(150);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [showRadarScope, setShowRadarScope] = useState<boolean>(true);
   const [phaseFilter, setPhaseFilter] = useState<'ALL' | LiveFlightPhase>('ALL');
 
   const [liveAirspace, setLiveAirspace] = useState<LiveAirspacePayload | null>(null);
@@ -398,6 +400,18 @@ export function FlightsPage({ airportCode }: FlightsPageProps) {
               >
                 {autoRefresh ? 'Auto 15s ON' : 'Auto 15s OFF'}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setShowRadarScope((v) => !v)}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-mono cursor-pointer transition-colors ${
+                  showRadarScope
+                    ? 'bg-[#00D9FF]/12 border-[#00D9FF]/50 text-[#00D9FF]'
+                    : 'bg-[#070B14] border-[#1D2B44] text-[#91A0B5]'
+                }`}
+              >
+                {showRadarScope ? 'Radar Scope ON' : 'Radar Scope OFF'}
+              </button>
             </>
           )}
 
@@ -514,7 +528,18 @@ export function FlightsPage({ airportCode }: FlightsPageProps) {
       )}
 
       {viewMode === 'LIVE' ? (
-        <div className="anx-panel rounded-xl overflow-hidden">
+        <div className="space-y-5">
+          {showRadarScope && (
+            <PolarRadarScope
+              airportCode={airportCode}
+              icaoCode={liveAirspace?.icaoCode}
+              radiusNm={radiusNm}
+              flights={filteredLiveFlights}
+              onInstruct={handleInstructLive}
+            />
+          )}
+
+          <div className="anx-panel rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -649,6 +674,7 @@ export function FlightsPage({ airportCode }: FlightsPageProps) {
               </div>
             </div>
           )}
+        </div>
         </div>
       ) : (
         <div className="anx-panel rounded-xl overflow-hidden">

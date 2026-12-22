@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api.ts';
 import type { AppView, DashboardPayload, UserProfile } from '../types.ts';
 import { PageHeader, severityTextClass } from './common/StatusText.tsx';
 import { useToast } from './common/ToastProvider.tsx';
+import { CascadeTwinLab } from './disruptions/CascadeTwinLab.tsx';
 
 interface DisruptionsPageProps {
   airportCode: string;
@@ -123,6 +124,15 @@ export function DisruptionsPage({
             ))}
           </div>
         </div>
+      )}
+
+      {dashboard && dashboard.flights.length > 0 && (
+        <CascadeTwinLab
+          airportCode={airportCode}
+          flights={dashboard.flights}
+          canMutate={canMutate}
+          onDataChanged={onDataChanged}
+        />
       )}
 
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

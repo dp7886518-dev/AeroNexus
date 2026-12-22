@@ -66,6 +66,7 @@ export interface SignedSessionPayload {
   fullName: string;
   role: 'admin' | 'duty_manager' | 'operations_analyst';
   assignedAirportCode: string | null;
+  canManageAccess?: boolean;
   iat: number;
   exp: number;
 }

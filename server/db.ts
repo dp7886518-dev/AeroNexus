@@ -24,6 +24,7 @@ export function getDb(): DatabaseSync {
   seedAirportsAndSnapshot(db);
   ensureGlobalAirportsSeeded(db);
   applyExtendedSchemaAndSeed(db);
+  ensureRootOwnerAccessLockdown(db);
 
   dbInstance = db;
   return db;
@@ -60,6 +61,7 @@ function initializeSchema(db: DatabaseSync): void {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('admin', 'duty_manager', 'operations_analyst')),
       assigned_airport_code TEXT REFERENCES airports(iata_code) ON DELETE SET NULL,
+      can_manage_access INTEGER NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
       last_login_at TEXT,
       created_at TEXT NOT NULL,
@@ -438,5 +440,42 @@ export function closeDb(): void {
   if (dbInstance) {
     dbInstance.close();
     dbInstance = null;
+  }
+}
+
+function ensureRootOwnerAccessLockdown(db: DatabaseSync): void {
+  const cols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'can_manage_access')) {
+    db.exec('ALTER TABLE users ADD COLUMN can_manage_access INTEGER NOT NULL DEFAULT 0;');
+  }
+
+  const ownerEmail = APP_CONFIG.primaryOwnerEmail;
+  const now = new Date().toISOString();
+
+  // Guarantee the root owner always retains active full administrator & delegation powers
+  db.prepare(`
+    UPDATE users
+    SET role = 'admin', can_manage_access = 1, is_active = 1, updated_at = ?
+    WHERE LOWER(email) = ?
+  `).run(now, ownerEmail);
+
+  const marker = db
+    .prepare('SELECT value FROM server_meta WHERE key = ?')
+    .get('owner_only_lockdown_v1') as { value: string } | undefined;
+
+  if (!marker) {
+    db.prepare(`
+      DELETE FROM sessions
+      WHERE user_id IN (SELECT id FROM users WHERE LOWER(email) != ?)
+    `).run(ownerEmail);
+    db.prepare(`
+      UPDATE users
+      SET is_active = 0, can_manage_access = 0, updated_at = ?
+      WHERE LOWER(email) != ?
+    `).run(now, ownerEmail);
+    db.prepare(`
+      INSERT OR REPLACE INTO server_meta (key, value, updated_at)
+      VALUES ('owner_only_lockdown_v1', ?, ?)
+    `).run(ownerEmail, now);
   }
 }

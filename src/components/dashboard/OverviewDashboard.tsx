@@ -42,6 +42,7 @@ import type {
 import { MetricCard } from '../common/MetricCard.tsx';
 import { ErrorBoundary } from '../common/ErrorBoundary.tsx';
 import { flightStatusClass, severityTextClass } from '../common/StatusText.tsx';
+import { TurnaroundAndHandoverPanel } from './TurnaroundAndHandoverPanel.tsx';
 
 const OrbitalHeroScene = lazy(() => import('../3d/OrbitalHeroScene.tsx'));
 
@@ -332,18 +333,20 @@ export function OverviewDashboard({
               <span className="text-[#F4F7FC] font-semibold">
                 {airport.icaoCode} Live METAR &amp; Radar
               </span>
+              <span aria-hidden="true" className="text-[#6B7E99]">·</span>
               <span
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                className={`font-semibold ${
                   liveAirspace?.weather.flightCategory === 'VFR'
-                    ? 'bg-[#22C98A]/15 text-[#22C98A]'
+                    ? 'text-[#22C98A]'
                     : liveAirspace?.weather.flightCategory === 'IFR' ||
                       liveAirspace?.weather.flightCategory === 'LIFR'
-                    ? 'bg-[#FF5268]/15 text-[#FF98A5]'
-                    : 'bg-[#00D9FF]/15 text-[#00D9FF]'
+                    ? 'text-[#FF98A5]'
+                    : 'text-[#00D9FF]'
                 }`}
               >
                 {liveAirspace?.weather.flightCategory || liveAirspace?.weather.condition || 'CHECKING'}
               </span>
+              <span aria-hidden="true" className="text-[#6B7E99]">·</span>
               <span className="text-[#91A0B5]">
                 {liveAirspace?.provider ? `${liveAirspace.provider} · 150 NM` : 'ADS-B Radar'}
               </span>
@@ -534,6 +537,12 @@ export function OverviewDashboard({
           onClick={() => onNavigate('roadmap-crew')}
         />
       </section>
+
+      {/* Turnaround Critical-Path Butterfly & Official Shift Watch */}
+      <TurnaroundAndHandoverPanel
+        airportCode={airport.iataCode}
+        refreshTrigger={data.generatedAt}
+      />
 
       {/* Charts Row: Hourly Operations Area/Bar + Status Distribution + Severity Breakdown */}
       <motion.section

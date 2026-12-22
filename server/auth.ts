@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
-import { APP_CONFIG } from './config.ts';
+import { APP_CONFIG, isRootOwnerEmail } from './config.ts';
 import { getDb } from './db.ts';
 import { hashSessionToken, verifySignedSessionToken } from './security.ts';
 
@@ -12,6 +12,8 @@ export interface AuthenticatedUser {
   fullName: string;
   role: UserRole;
   assignedAirportCode: string | null;
+  canManageAccess: boolean;
+  isRootOwner: boolean;
   isActive: boolean;
 }
 
@@ -27,6 +29,7 @@ interface SessionUserRow {
   full_name: string;
   role: UserRole;
   assigned_airport_code: string | null;
+  can_manage_access: number;
   is_active: number;
   expires_at: string;
   token_hash: string;
@@ -38,6 +41,7 @@ interface LocalUserRow {
   full_name: string;
   role: UserRole;
   assigned_airport_code: string | null;
+  can_manage_access: number;
   is_active: number;
 }
 
@@ -114,7 +118,7 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
 
   const row = db.prepare(`
     SELECT
-      u.id, u.email, u.full_name, u.role, u.assigned_airport_code, u.is_active,
+      u.id, u.email, u.full_name, u.role, u.assigned_airport_code, u.can_manage_access, u.is_active,
       s.expires_at, s.token_hash
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
@@ -134,12 +138,15 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
       return;
     }
 
+    const isRootOwner = isRootOwnerEmail(row.email);
     req.user = {
       id: row.id,
       email: row.email,
       fullName: row.full_name,
-      role: row.role,
+      role: isRootOwner ? 'admin' : row.role,
       assignedAirportCode: row.assigned_airport_code,
+      canManageAccess: isRootOwner || row.can_manage_access === 1,
+      isRootOwner,
       isActive: true,
     };
     req.sessionTokenHash = row.token_hash;
@@ -170,7 +177,7 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   }
 
   const localUser = db.prepare(`
-    SELECT id, email, full_name, role, assigned_airport_code, is_active
+    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, is_active
     FROM users
     WHERE id = ?
   `).get(verified.uid) as LocalUserRow | undefined;
@@ -180,21 +187,27 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
       res.status(403).json({ error: 'Account has been deactivated.' });
       return;
     }
+    const isRootOwner = isRootOwnerEmail(localUser.email);
     req.user = {
       id: localUser.id,
       email: localUser.email,
       fullName: localUser.full_name,
-      role: localUser.role,
+      role: isRootOwner ? 'admin' : localUser.role,
       assignedAirportCode: localUser.assigned_airport_code,
+      canManageAccess: isRootOwner || localUser.can_manage_access === 1,
+      isRootOwner,
       isActive: true,
     };
   } else {
+    const isRootOwner = isRootOwnerEmail(verified.email);
     req.user = {
       id: verified.uid,
       email: verified.email,
       fullName: verified.fullName,
-      role: verified.role,
+      role: isRootOwner ? 'admin' : verified.role,
       assignedAirportCode: verified.assignedAirportCode,
+      canManageAccess: isRootOwner || Boolean(verified.canManageAccess),
+      isRootOwner,
       isActive: true,
     };
   }
@@ -216,4 +229,18 @@ export function requireRole(roles: UserRole[]) {
     }
     next();
   };
+}
+
+export function requireAccessManager(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!req.user.isRootOwner && !req.user.canManageAccess && req.user.role !== 'admin') {
+    res.status(403).json({
+      error: 'Only dp7886518@gmail.com or an authorized administrator/power holder can manage access.',
+    });
+    return;
+  }
+  next();
 }

@@ -421,7 +421,8 @@ function AeroNexusShell() {
                   <AnalyticsPage airportCode={activeAirportCode} />
                 )}
 
-                {activeView === 'users' && user.role === 'admin' && (
+                {activeView === 'users' &&
+                  (user.isRootOwner || user.canManageAccess || user.role === 'admin') && (
                   <UsersPage currentUser={user} airports={airports} />
                 )}
 
@@ -445,7 +446,7 @@ function AeroNexusShell() {
         onNavigate={setActiveView}
         onSelectAirport={setActiveAirportCode}
         onOpenGlobe={() => setGlobeOpen(true)}
-        isAdmin={user.role === 'admin'}
+        isAdmin={Boolean(user.isRootOwner || user.canManageAccess || user.role === 'admin')}
       />
 
       <GlobeExplorerModal

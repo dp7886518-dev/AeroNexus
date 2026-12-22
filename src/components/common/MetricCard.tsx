@@ -43,10 +43,9 @@ export function MetricCard({
   const Tag = onClick ? 'button' : 'div';
   return (
     <motion.div
-      initial={{ opacity: 0, y: 14 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.32, delay: Math.min(index * 0.04, 0.28), ease: [0.16, 1, 0.3, 1] }}
-      className="anx-perspective"
+      transition={{ duration: 0.28, delay: Math.min(index * 0.035, 0.24), ease: [0.16, 1, 0.3, 1] }}
     >
       <Tag
         type={onClick ? 'button' : undefined}
@@ -57,7 +56,7 @@ export function MetricCard({
       >
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${GLOW_TONE[tone]} opacity-80`}
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${GLOW_TONE[tone]} opacity-70`}
         />
         <div className="relative flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-[#91A0B5] whitespace-nowrap truncate">{label}</span>

@@ -6,6 +6,11 @@ import { requireAuth, requireRole, type AuthedRequest } from '../auth.ts';
 import { normalizeAirportCode, sanitizeText } from '../security.ts';
 import { runDisruptionDetection, simulateScenario, type ScenarioKind } from '../services/disruptionDetector.ts';
 import { fetchLiveAirspaceSnapshot } from '../services/externalFeeds.ts';
+import {
+  applyCascadeMitigation,
+  buildShiftBriefing,
+  simulateCascadeRipple,
+} from '../services/cascadeEngine.ts';
 
 const router = Router();
 
@@ -924,6 +929,116 @@ router.patch(
 
     const updated = db.prepare('SELECT * FROM flight_instructions WHERE id = ?').get(id);
     res.json({ ok: true, instruction: updated });
+  }
+);
+
+// Counterfactual Cascade Ripple Simulator
+router.post('/airports/:code/cascade-simulation', requireAuth, (req, res) => {
+  const code = normalizeAirportCode(req.params.code);
+  if (!code) {
+    res.status(400).json({ error: 'Invalid airport code.' });
+    return;
+  }
+
+  try {
+    const result = simulateCascadeRipple(code, {
+      targetFlightId: req.body?.targetFlightId ? sanitizeText(req.body.targetFlightId, 64) : undefined,
+      addedDelayMinutes: req.body?.addedDelayMinutes,
+      runwayCapacityPct: req.body?.runwayCapacityPct,
+      closedGatesCount: req.body?.closedGatesCount,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Cascade simulation failed.' });
+  }
+});
+
+// Apply 1-click Cascade Mitigation directly to SQLite & Audit Log
+router.post(
+  '/airports/:code/cascade-apply',
+  requireAuth,
+  requireRole(['admin', 'duty_manager']),
+  (req: AuthedRequest, res) => {
+    const code = normalizeAirportCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Invalid airport code.' });
+      return;
+    }
+    const scopeErr = assertHubScope(req, code);
+    if (scopeErr) {
+      res.status(403).json({ error: scopeErr });
+      return;
+    }
+
+    const type = sanitizeText(req.body?.type, 24).toUpperCase();
+    if (type !== 'GATE_SWAP' && type !== 'CREW_STANDBY' && type !== 'SLOT_RECOVERY') {
+      res.status(400).json({ error: 'Invalid mitigation type.' });
+      return;
+    }
+
+    try {
+      const outcome = applyCascadeMitigation(code, req.user?.id, req.user?.email || 'unknown', {
+        type,
+        flightId: req.body?.flightId ? sanitizeText(req.body.flightId, 64) : undefined,
+        newGateCode: req.body?.newGateCode ? sanitizeText(req.body.newGateCode, 12).toUpperCase() : undefined,
+        crewId: req.body?.crewId ? sanitizeText(req.body.crewId, 64) : undefined,
+        targetDelayMinutes: req.body?.targetDelayMinutes,
+      });
+      res.json(outcome);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to apply mitigation.' });
+    }
+  }
+);
+
+// Automated AOCC Shift Handover Brief & Turnaround Critical-Path Matrix
+router.get('/airports/:code/shift-briefing', requireAuth, async (req, res) => {
+  const code = normalizeAirportCode(req.params.code);
+  if (!code) {
+    res.status(400).json({ error: 'Invalid airport code.' });
+    return;
+  }
+
+  try {
+    const briefing = await buildShiftBriefing(code);
+    res.json(briefing);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to compile shift briefing.' });
+  }
+});
+
+// Sign off official AOCC Shift Handover Log
+router.post(
+  '/airports/:code/shift-handover',
+  requireAuth,
+  requireRole(['admin', 'duty_manager', 'operations_analyst']),
+  (req: AuthedRequest, res) => {
+    const code = normalizeAirportCode(req.params.code);
+    if (!code) {
+      res.status(400).json({ error: 'Invalid airport code.' });
+      return;
+    }
+    const shiftLabel = sanitizeText(req.body?.shiftLabel, 48) || 'AOCC Watch Shift';
+    const note = sanitizeText(req.body?.note, 400) || 'Handover brief reviewed and verified.';
+    const now = new Date().toISOString();
+
+    writeAuditLog({
+      actorUserId: req.user?.id,
+      actorEmail: req.user?.email || 'unknown',
+      airportCode: code,
+      action: 'SHIFT_HANDOVER_SIGNED',
+      entityType: 'SHIFT_HANDOVER',
+      entityId: `${code}-${now.slice(0, 13)}`,
+      details: { shiftLabel, note },
+    });
+
+    res.status(201).json({
+      ok: true,
+      signedBy: req.user?.email || 'unknown',
+      shiftLabel,
+      note,
+      signedAt: now,
+    });
   }
 );
 

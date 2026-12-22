@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { getDb } from '../db.ts';
-import { APP_CONFIG } from '../config.ts';
+import { APP_CONFIG, isRootOwnerEmail } from '../config.ts';
 import { writeAuditLog } from '../audit.ts';
 import {
   getSessionSigningSecret,
+  requireAccessManager,
   requireAuth,
-  requireRole,
   type AuthedRequest,
   type UserRole,
 } from '../auth.ts';
@@ -80,19 +80,22 @@ function createSession(user: {
   fullName: string;
   role: UserRole;
   assignedAirportCode: string | null;
+  canManageAccess?: boolean;
 }): { token: string; expiresAt: string } {
   const db = getDb();
   const now = Date.now();
   const expMs = now + APP_CONFIG.sessionTtlHours * 3600 * 1000;
   const expiresAt = new Date(expMs).toISOString();
+  const isRootOwner = isRootOwnerEmail(user.email);
   const token = signSessionToken(
     {
       sid: crypto.randomUUID(),
       uid: user.id,
       email: user.email,
       fullName: user.fullName,
-      role: user.role,
+      role: isRootOwner ? 'admin' : user.role,
       assignedAirportCode: user.assignedAirportCode,
+      canManageAccess: isRootOwner || Boolean(user.canManageAccess),
       iat: now,
       exp: expMs,
     },
@@ -151,16 +154,20 @@ function mapUserRow(row: {
   full_name: string;
   role: UserRole;
   assigned_airport_code: string | null;
+  can_manage_access?: number;
   is_active: number;
   last_login_at: string | null;
   created_at: string;
 }) {
+  const isRootOwner = isRootOwnerEmail(row.email);
   return {
     id: row.id,
     email: row.email,
     fullName: row.full_name,
-    role: row.role,
+    role: isRootOwner ? 'admin' : row.role,
     assignedAirportCode: row.assigned_airport_code,
+    canManageAccess: isRootOwner || row.can_manage_access === 1,
+    isRootOwner,
     isActive: row.is_active === 1,
     gmailOtpEligible: isGmailAddress(row.email),
     lastLoginAt: row.last_login_at,
@@ -175,12 +182,13 @@ router.get('/auth/status', (_req, res) => {
   res.json({
     needsBootstrap: row.cnt === 0,
     passcodeRequired: APP_CONFIG.adminBootstrapPasscode.length > 0,
+    primaryOwnerEmail: APP_CONFIG.primaryOwnerEmail,
     phase: APP_CONFIG.currentPhase,
     phaseLabel: APP_CONFIG.phaseLabel,
   });
 });
 
-// One-time atomic first-run admin bootstrap (locks itself once an admin exists)
+// One-time atomic first-run admin bootstrap (restricted exclusively to primary root owner)
 router.post('/auth/bootstrap', (req, res) => {
   const db = getDb();
   const email = sanitizeText(req.body?.email, 254).toLowerCase();
@@ -197,6 +205,12 @@ router.post('/auth/bootstrap', (req, res) => {
 
   if (!isValidEmail(email)) {
     res.status(400).json({ error: 'Please provide a valid email address.' });
+    return;
+  }
+  if (!isRootOwnerEmail(email)) {
+    res.status(403).json({
+      error: `Initial administrator access is restricted exclusively to ${APP_CONFIG.primaryOwnerEmail}.`,
+    });
     return;
   }
   if (fullName.length < 2) {
@@ -222,8 +236,8 @@ router.post('/auth/bootstrap', (req, res) => {
     }
 
     db.prepare(`
-      INSERT INTO users (id, email, full_name, password_hash, role, assigned_airport_code, is_active, last_login_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 'admin', NULL, 1, ?, ?, ?)
+      INSERT INTO users (id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'admin', NULL, 1, 1, ?, ?, ?)
     `).run(userId, email, fullName, passwordHash, now, now, now);
     db.exec('COMMIT;');
   } catch (err) {
@@ -247,6 +261,7 @@ router.post('/auth/bootstrap', (req, res) => {
     fullName,
     role: 'admin',
     assignedAirportCode: null,
+    canManageAccess: true,
   });
   writeAuditLog({
     actorUserId: userId,
@@ -254,7 +269,7 @@ router.post('/auth/bootstrap', (req, res) => {
     action: 'ADMIN_BOOTSTRAP_CLAIMED',
     entityType: 'USER',
     entityId: userId,
-    details: { role: 'admin' },
+    details: { role: 'admin', isRootOwner: true },
   });
 
   res.status(201).json({
@@ -266,6 +281,8 @@ router.post('/auth/bootstrap', (req, res) => {
       fullName,
       role: 'admin',
       assignedAirportCode: null,
+      canManageAccess: true,
+      isRootOwner: true,
       isActive: true,
     },
   });
@@ -289,7 +306,7 @@ router.post('/auth/login', (req, res) => {
 
   const db = getDb();
   const userRow = db.prepare(`
-    SELECT id, email, full_name, password_hash, role, assigned_airport_code, is_active, last_login_at, created_at
+    SELECT id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
     FROM users
     WHERE email = ?
   `).get(email) as {
@@ -299,6 +316,7 @@ router.post('/auth/login', (req, res) => {
     password_hash: string;
     role: UserRole;
     assigned_airport_code: string | null;
+    can_manage_access: number;
     is_active: number;
     last_login_at: string | null;
     created_at: string;
@@ -313,8 +331,10 @@ router.post('/auth/login', (req, res) => {
     return;
   }
 
-  if (userRow.is_active !== 1) {
-    res.status(403).json({ error: 'This account is deactivated. Contact an administrator.' });
+  if (userRow.is_active !== 1 && !isRootOwnerEmail(userRow.email)) {
+    res.status(403).json({
+      error: `Access is restricted. Contact ${APP_CONFIG.primaryOwnerEmail} to enable your account.`,
+    });
     return;
   }
 
@@ -327,6 +347,7 @@ router.post('/auth/login', (req, res) => {
     fullName: userRow.full_name,
     role: userRow.role,
     assignedAirportCode: userRow.assigned_airport_code,
+    canManageAccess: userRow.can_manage_access === 1,
   });
 
   writeAuditLog({
@@ -347,6 +368,7 @@ router.post('/auth/login', (req, res) => {
       full_name: userRow.full_name,
       role: userRow.role,
       assigned_airport_code: userRow.assigned_airport_code,
+      can_manage_access: userRow.can_manage_access,
       is_active: userRow.is_active,
       last_login_at: now,
       created_at: userRow.created_at,
@@ -469,7 +491,7 @@ router.post('/auth/otp/verify', (req, res) => {
   const db = getDb();
   const row = db.prepare(`
     SELECT c.id, c.user_id, c.otp_hash, c.expires_at, c.attempts, c.consumed_at,
-           u.email, u.full_name, u.role, u.assigned_airport_code, u.is_active, u.last_login_at, u.created_at
+           u.email, u.full_name, u.role, u.assigned_airport_code, u.can_manage_access, u.is_active, u.last_login_at, u.created_at
     FROM login_otp_challenges c
     INNER JOIN users u ON u.id = c.user_id
     WHERE c.id = ?
@@ -484,6 +506,7 @@ router.post('/auth/otp/verify', (req, res) => {
     full_name: string;
     role: UserRole;
     assigned_airport_code: string | null;
+    can_manage_access: number;
     is_active: number;
     last_login_at: string | null;
     created_at: string;
@@ -512,8 +535,10 @@ router.post('/auth/otp/verify', (req, res) => {
     return;
   }
 
-  if (row.is_active !== 1) {
-    res.status(403).json({ error: 'This account is deactivated. Contact an administrator.' });
+  if (row.is_active !== 1 && !isRootOwnerEmail(row.email)) {
+    res.status(403).json({
+      error: `Access is restricted. Contact ${APP_CONFIG.primaryOwnerEmail} to enable your account.`,
+    });
     return;
   }
 
@@ -561,6 +586,7 @@ router.post('/auth/otp/verify', (req, res) => {
     fullName: row.full_name,
     role: row.role,
     assignedAirportCode: row.assigned_airport_code,
+    canManageAccess: row.can_manage_access === 1,
   });
 
   writeAuditLog({
@@ -582,6 +608,7 @@ router.post('/auth/otp/verify', (req, res) => {
       full_name: row.full_name,
       role: row.role,
       assigned_airport_code: row.assigned_airport_code,
+      can_manage_access: row.can_manage_access,
       is_active: row.is_active,
       last_login_at: now,
       created_at: row.created_at,
@@ -714,33 +741,45 @@ router.get('/auth/me', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-// Admin: list users
-router.get('/users', requireAuth, requireRole(['admin']), (_req, res) => {
+// Access Manager (Root Owner / Admin / Delegated Power Holder): list users
+router.get('/users', requireAuth, requireAccessManager, (_req, res) => {
   const db = getDb();
   const rows = db.prepare(`
-    SELECT id, email, full_name, role, assigned_airport_code, is_active, last_login_at, created_at
+    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
     FROM users
-    ORDER BY created_at DESC
-  `).all() as Array<{
+    ORDER BY
+      CASE WHEN LOWER(email) = ? THEN 0 ELSE 1 END ASC,
+      is_active DESC,
+      created_at DESC
+  `).all(APP_CONFIG.primaryOwnerEmail) as Array<{
     id: string;
     email: string;
     full_name: string;
     role: UserRole;
     assigned_airport_code: string | null;
+    can_manage_access: number;
     is_active: number;
     last_login_at: string | null;
     created_at: string;
   }>;
 
-  res.json({ users: rows.map(mapUserRow) });
+  res.json({
+    users: rows.map(mapUserRow),
+    primaryOwnerEmail: APP_CONFIG.primaryOwnerEmail,
+  });
 });
 
-// Admin: create operator account
-router.post('/users', requireAuth, requireRole(['admin']), (req: AuthedRequest, res) => {
+// Access Manager: create operator or administrator account and optionally grant assignment powers
+router.post('/users', requireAuth, requireAccessManager, (req: AuthedRequest, res) => {
+  const actor = req.user!;
+  const canGrantAdminOrPower =
+    actor.isRootOwner || (actor.role === 'admin' && actor.canManageAccess);
+
   const email = sanitizeText(req.body?.email, 254).toLowerCase();
   const fullName = sanitizeText(req.body?.fullName, 120);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const role = sanitizeText(req.body?.role, 40) as UserRole;
+  const grantPower = req.body?.canManageAccess === true;
   const rawAirport = req.body?.assignedAirportCode;
   const assignedAirportCode =
     rawAirport === null || rawAirport === '' || rawAirport === undefined
@@ -763,6 +802,12 @@ router.post('/users', requireAuth, requireRole(['admin']), (req: AuthedRequest, 
     res.status(400).json({ error: 'Invalid user role.' });
     return;
   }
+  if ((role === 'admin' || grantPower) && !canGrantAdminOrPower) {
+    res.status(403).json({
+      error: `Only ${APP_CONFIG.primaryOwnerEmail} or an empowered administrator can add Administrators or grant assignment powers.`,
+    });
+    return;
+  }
 
   const db = getDb();
   if (assignedAirportCode) {
@@ -773,13 +818,14 @@ router.post('/users', requireAuth, requireRole(['admin']), (req: AuthedRequest, 
     }
   }
 
+  const canManageFlag = role === 'admin' ? (grantPower || actor.isRootOwner ? (grantPower ? 1 : 0) : 0) : grantPower ? 1 : 0;
   const id = `usr_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   try {
     db.prepare(`
-      INSERT INTO users (id, email, full_name, password_hash, role, assigned_airport_code, is_active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-    `).run(id, email, fullName, hashPassword(password), role, assignedAirportCode, now, now);
+      INSERT INTO users (id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(id, email, fullName, hashPassword(password), role, assignedAirportCode, canManageFlag, now, now);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('UNIQUE')) {
@@ -791,13 +837,13 @@ router.post('/users', requireAuth, requireRole(['admin']), (req: AuthedRequest, 
   }
 
   writeAuditLog({
-    actorUserId: req.user?.id,
-    actorEmail: req.user?.email || 'unknown',
+    actorUserId: actor.id,
+    actorEmail: actor.email,
     airportCode: assignedAirportCode,
     action: 'USER_CREATED',
     entityType: 'USER',
     entityId: id,
-    details: { createdEmail: email, role, assignedAirportCode },
+    details: { createdEmail: email, role, assignedAirportCode, canManageAccess: canManageFlag === 1 },
   });
 
   res.status(201).json({
@@ -807,19 +853,26 @@ router.post('/users', requireAuth, requireRole(['admin']), (req: AuthedRequest, 
       fullName,
       role,
       assignedAirportCode,
+      canManageAccess: canManageFlag === 1,
+      isRootOwner: isRootOwnerEmail(email),
       isActive: true,
+      gmailOtpEligible: isGmailAddress(email),
       lastLoginAt: null,
       createdAt: now,
     },
   });
 });
 
-// Admin: update user role / assigned airport / active status
-router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthedRequest, res) => {
+// Access Manager: change role (including Administrator), assign hub, delegate powers, or activate/deactivate
+router.patch('/users/:id', requireAuth, requireAccessManager, (req: AuthedRequest, res) => {
+  const actor = req.user!;
+  const canGrantAdminOrPower =
+    actor.isRootOwner || (actor.role === 'admin' && actor.canManageAccess);
+
   const targetId = sanitizeText(req.params.id, 80);
   const db = getDb();
   const existing = db.prepare(`
-    SELECT id, email, full_name, role, assigned_airport_code, is_active, last_login_at, created_at
+    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
     FROM users WHERE id = ?
   `).get(targetId) as {
     id: string;
@@ -827,6 +880,7 @@ router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthedRequ
     full_name: string;
     role: UserRole;
     assigned_airport_code: string | null;
+    can_manage_access: number;
     is_active: number;
     last_login_at: string | null;
     created_at: string;
@@ -837,6 +891,13 @@ router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthedRequ
     return;
   }
 
+  if (isRootOwnerEmail(existing.email)) {
+    res.status(403).json({
+      error: `The root owner account (${APP_CONFIG.primaryOwnerEmail}) cannot be modified, demoted, or deactivated.`,
+    });
+    return;
+  }
+
   const nextRole: UserRole =
     req.body?.role !== undefined ? (sanitizeText(req.body.role, 40) as UserRole) : existing.role;
   if (!VALID_ROLES.has(nextRole)) {
@@ -844,11 +905,29 @@ router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthedRequ
     return;
   }
 
+  const nextCanManageAccess =
+    typeof req.body?.canManageAccess === 'boolean'
+      ? req.body.canManageAccess
+        ? 1
+        : 0
+      : existing.can_manage_access;
+
+  const touchesAdminOrPower =
+    nextRole !== existing.role && (nextRole === 'admin' || existing.role === 'admin') ||
+    nextCanManageAccess !== existing.can_manage_access;
+
+  if (touchesAdminOrPower && !canGrantAdminOrPower) {
+    res.status(403).json({
+      error: `Only ${APP_CONFIG.primaryOwnerEmail} or an empowered administrator can change Administrator roles or grant assignment powers.`,
+    });
+    return;
+  }
+
   const nextIsActive =
     typeof req.body?.isActive === 'boolean' ? (req.body.isActive ? 1 : 0) : existing.is_active;
 
-  if (existing.id === req.user?.id && (nextIsActive === 0 || nextRole !== 'admin')) {
-    res.status(400).json({ error: 'You cannot deactivate or demote your own administrator account.' });
+  if (existing.id === actor.id && (nextIsActive === 0 || nextRole !== actor.role || nextCanManageAccess === 0)) {
+    res.status(400).json({ error: 'You cannot deactivate or strip powers from your own signed-in account.' });
     return;
   }
 
@@ -874,22 +953,28 @@ router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthedRequ
   const now = new Date().toISOString();
   db.prepare(`
     UPDATE users
-    SET role = ?, assigned_airport_code = ?, is_active = ?, updated_at = ?
+    SET role = ?, assigned_airport_code = ?, can_manage_access = ?, is_active = ?, updated_at = ?
     WHERE id = ?
-  `).run(nextRole, nextAirport, nextIsActive, now, targetId);
+  `).run(nextRole, nextAirport, nextCanManageAccess, nextIsActive, now, targetId);
 
   if (nextIsActive === 0) {
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
   }
 
   writeAuditLog({
-    actorUserId: req.user?.id,
-    actorEmail: req.user?.email || 'unknown',
+    actorUserId: actor.id,
+    actorEmail: actor.email,
     airportCode: nextAirport,
     action: 'USER_UPDATED',
     entityType: 'USER',
     entityId: targetId,
-    details: { role: nextRole, assignedAirportCode: nextAirport, isActive: nextIsActive === 1 },
+    details: {
+      targetEmail: existing.email,
+      role: nextRole,
+      assignedAirportCode: nextAirport,
+      canManageAccess: nextCanManageAccess === 1,
+      isActive: nextIsActive === 1,
+    },
   });
 
   res.json({
@@ -897,9 +982,65 @@ router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthedRequ
       ...existing,
       role: nextRole,
       assigned_airport_code: nextAirport,
+      can_manage_access: nextCanManageAccess,
       is_active: nextIsActive,
     }),
   });
+});
+
+// Root Owner / Empowered Admin: remove a non-owner account
+router.delete('/users/:id', requireAuth, requireAccessManager, (req: AuthedRequest, res) => {
+  const actor = req.user!;
+  const canRemoveAdmins =
+    actor.isRootOwner || (actor.role === 'admin' && actor.canManageAccess);
+  const targetId = sanitizeText(req.params.id, 80);
+
+  const db = getDb();
+  const existing = db.prepare(`
+    SELECT id, email, role, assigned_airport_code
+    FROM users WHERE id = ?
+  `).get(targetId) as {
+    id: string;
+    email: string;
+    role: UserRole;
+    assigned_airport_code: string | null;
+  } | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+  if (isRootOwnerEmail(existing.email)) {
+    res.status(403).json({
+      error: `The root owner account (${APP_CONFIG.primaryOwnerEmail}) cannot be removed.`,
+    });
+    return;
+  }
+  if (existing.id === actor.id) {
+    res.status(400).json({ error: 'You cannot delete your own active account.' });
+    return;
+  }
+  if (existing.role === 'admin' && !canRemoveAdmins) {
+    res.status(403).json({
+      error: `Only ${APP_CONFIG.primaryOwnerEmail} or an empowered administrator can remove an administrator.`,
+    });
+    return;
+  }
+
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
+  db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
+
+  writeAuditLog({
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    airportCode: existing.assigned_airport_code,
+    action: 'USER_REMOVED',
+    entityType: 'USER',
+    entityId: targetId,
+    details: { removedEmail: existing.email, role: existing.role },
+  });
+
+  res.json({ ok: true, id: targetId });
 });
 
 export default router;

@@ -4,8 +4,8 @@ export const APP_CONFIG = {
   port: Number(process.env.PORT || 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
   databasePath: path.resolve(
-    process.cwd(),
-    process.env.DATABASE_PATH?.trim() || './data/aeronexus.db'
+    process.env.VERCEL ? '/tmp' : process.cwd(),
+    process.env.DATABASE_PATH?.trim() || (process.env.VERCEL ? 'aeronexus.db' : './data/aeronexus.db')
   ),
   sessionTtlHours: Math.max(1, Math.min(168, Number(process.env.SESSION_TTL_HOURS || 12))),
   adminBootstrapPasscode: (process.env.ADMIN_BOOTSTRAP_PASSCODE || '').trim(),

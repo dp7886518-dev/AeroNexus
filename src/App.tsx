@@ -346,6 +346,10 @@ function AeroNexusShell() {
                       setActiveAirportCode(code);
                       setActiveView('overview');
                     }}
+                    onOpenTwin={(code) => {
+                      setActiveAirportCode(code);
+                      setActiveView('roadmap-twin');
+                    }}
                     onAirportUpdated={handleAirportUpdated}
                   />
                 )}
@@ -371,6 +375,8 @@ function AeroNexusShell() {
                   activeView === 'roadmap-crew') && (
                   <DigitalTwinPage
                     airportCode={activeAirportCode}
+                    airports={airports}
+                    onSelectAirport={setActiveAirportCode}
                     user={user}
                     initialTab={
                       activeView === 'roadmap-gates'

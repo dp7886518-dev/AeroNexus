@@ -448,8 +448,14 @@ export default function AirportDigitalTwin3D({
     apronEdgeLine.position.set(0, 0.015, 19.8);
     scene.add(apronEdgeLine);
 
-    // 3. Weathered ICAO asphalt Runways (primary + secondary for dual-runway hubs)
-    const rwyLength = airportCode === 'VTZ' ? 60 : 76;
+    // Airport structural metadata from DB
+    const apRecord = (twin?.airport || {}) as Record<string, unknown>;
+    const runwaysCount = Math.max(1, Number(apRecord.runways_count ?? (airportCode === 'VTZ' ? 1 : 2)));
+    const terminalsCount = Math.max(1, Number(apRecord.terminals_count ?? (airportCode === 'BOM' ? 2 : 1)));
+    const country = String(apRecord.country ?? '');
+
+    // 3. Weathered ICAO asphalt Runways (1, 2, or 3+ runways tailored per hub)
+    const rwyLength = runwaysCount === 1 ? 62 : runwaysCount >= 3 ? 82 : 76;
     const primaryRunway = new THREE.Mesh(
       new THREE.PlaneGeometry(rwyLength, 7.6),
       new THREE.MeshStandardMaterial({
@@ -508,10 +514,15 @@ export default function AirportDigitalTwin3D({
       scene.add(lamp);
     }
 
-    if (airportCode !== 'VTZ') {
+    if (runwaysCount >= 2) {
       const secondaryRunway = primaryRunway.clone();
       secondaryRunway.position.set(0, 0.03, -22.5);
       scene.add(secondaryRunway);
+    }
+    if (runwaysCount >= 3) {
+      const thirdRunway = primaryRunway.clone();
+      thirdRunway.position.set(0, 0.03, 35.8);
+      scene.add(thirdRunway);
     }
 
     // 4. Asphalt Taxiway Network + Crisp Yellow ICAO Centerlines & Hold-Short Bars
@@ -561,7 +572,11 @@ export default function AirportDigitalTwin3D({
     scene.add(holdEdge);
 
     // 5. Hub-Specific Architectural Terminal + VFR ATC Tower + Airside Support Complex
-    const terminal = buildAirportTerminal(airportCode, textures.terminalFacade);
+    const terminal = buildAirportTerminal(airportCode, textures.terminalFacade, {
+      terminalsCount,
+      runwaysCount,
+      country,
+    });
     terminal.position.set(0, 0, -4.8);
     scene.add(terminal);
 
@@ -988,8 +1003,11 @@ export default function AirportDigitalTwin3D({
 
       {/* Minimal top-left hub identification overlay (zero backdrop-blur over WebGL) */}
       <div className="pointer-events-none absolute top-4 left-4 z-10 anx-overlay-surface rounded-lg px-3.5 py-2">
-        <div className="flex items-center gap-2 text-xs font-mono text-[#00D9FF]">
-          <span>{airportCode} Architectural Digital Twin</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[#00D9FF]">
+          <span>
+            {airportCode}
+            {twin?.airport?.city ? ` · ${String(twin.airport.city)}` : ''} Digital Twin
+          </span>
           <span className="text-[#4E6485]">·</span>
           <span className="text-[#CBD6E6] uppercase">{lightingPreset}</span>
           <span className="text-[#4E6485]">·</span>

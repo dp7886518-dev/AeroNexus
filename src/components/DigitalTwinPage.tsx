@@ -1,15 +1,19 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { CloudRain, Play, RefreshCw, ShieldAlert } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, CloudRain, MapPin, Play, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { api, ApiError, type DigitalTwinPayload } from '../lib/api.ts';
-import type { UserProfile } from '../types.ts';
+import type { AirportRecord, UserProfile } from '../types.ts';
 import { PageHeader } from './common/StatusText.tsx';
 import { ErrorBoundary } from './common/ErrorBoundary.tsx';
 import { useToast } from './common/ToastProvider.tsx';
 
 const AirportDigitalTwin3D = lazy(() => import('./3d/AirportDigitalTwin3D.tsx'));
 
+const QUICK_TWIN_HUBS = ['HYD', 'BOM', 'DEL', 'BLR', 'VTZ', 'DXB', 'LHR', 'SIN', 'JFK'] as const;
+
 interface DigitalTwinPageProps {
   airportCode: string;
+  airports?: AirportRecord[];
+  onSelectAirport?: (code: string) => void;
   user: UserProfile;
   initialTab?: 'overview' | 'gates' | 'baggage' | 'crew';
   onDataChanged: () => void;
@@ -17,6 +21,8 @@ interface DigitalTwinPageProps {
 
 export function DigitalTwinPage({
   airportCode,
+  airports = [],
+  onSelectAirport,
   user,
   initialTab = 'overview',
   onDataChanged,
@@ -27,6 +33,59 @@ export function DigitalTwinPage({
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; message: string } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [hubQuery, setHubQuery] = useState('');
+  const [hubRegion, setHubRegion] = useState<'ALL' | 'INDIA' | 'INTERNATIONAL'>('ALL');
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  useEffect(() => {
+    if (pickerOpen) {
+      setHubQuery('');
+      window.setTimeout(() => searchInputRef.current?.focus(), 20);
+    }
+  }, [pickerOpen]);
+
+  const activeHubMeta = useMemo(
+    () => airports.find((a) => a.iataCode === airportCode) || null,
+    [airports, airportCode]
+  );
+
+  const quickHubList = useMemo(() => {
+    const list: string[] = [...QUICK_TWIN_HUBS];
+    if (airportCode && !list.includes(airportCode)) {
+      list.unshift(airportCode);
+    }
+    return list;
+  }, [airportCode]);
+
+  const filteredAirports = useMemo(() => {
+    const q = hubQuery.trim().toLowerCase();
+    return airports
+      .filter((a) => {
+        if (hubRegion === 'INDIA' && a.country !== 'India') return false;
+        if (hubRegion === 'INTERNATIONAL' && a.country === 'India') return false;
+        if (!q) return true;
+        return (
+          a.iataCode.toLowerCase().includes(q) ||
+          a.icaoCode.toLowerCase().includes(q) ||
+          a.city.toLowerCase().includes(q) ||
+          a.country.toLowerCase().includes(q) ||
+          a.name.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 80);
+  }, [airports, hubRegion, hubQuery]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -123,6 +182,141 @@ export function DigitalTwinPage({
           }`}
         >
           {feedback.message}
+        </div>
+      )}
+
+      {/* Direct Digital Twin Airport Switcher (works across all 128 global & India hubs) */}
+      {onSelectAirport && (
+        <div className="anx-panel rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="text-[11px] font-mono text-[#91A0B5] mr-1 inline-flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#00D9FF]" />
+              Hub:
+            </span>
+            {quickHubList.map((code) => {
+              const selected = code === airportCode;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => onSelectAirport(code)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-mono font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    selected
+                      ? 'bg-[#2785FF] text-[#050C17] font-semibold'
+                      : 'bg-[#070B14] border border-[#1D2B44] text-[#CBD6E6] hover:text-[#F4F7FC] hover:border-[#2B3F63]'
+                  }`}
+                >
+                  {code}
+                </button>
+              );
+            })}
+
+            {airports.length > 0 && (
+              <div className="relative" ref={pickerRef}>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen((v) => !v)}
+                  className="px-2.5 py-1 rounded-md bg-[#00D9FF]/12 hover:bg-[#00D9FF]/20 border border-[#00D9FF]/45 text-xs font-mono text-[#00D9FF] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <span>All {airports.length} Hubs</span>
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+
+                {pickerOpen && (
+                  <div className="absolute left-0 mt-2 w-[340px] max-w-[calc(100vw-2rem)] rounded-xl anx-overlay-surface overflow-hidden z-40">
+                    <div className="p-3 border-b border-[#1D2B44] space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#91A0B5] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          ref={searchInputRef}
+                          type="text"
+                          value={hubQuery}
+                          onChange={(e) => setHubQuery(e.target.value)}
+                          placeholder="Search IATA, ICAO, city, country..."
+                          className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[#070B14] border border-[#1D2B44] text-xs text-[#F4F7FC] placeholder:text-[#6B7E99] focus:outline-none focus:border-[#00D9FF]"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#070B14] border border-[#1D2B44]">
+                        {(
+                          [
+                            ['ALL', 'All'],
+                            ['INDIA', 'India'],
+                            ['INTERNATIONAL', 'International'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setHubRegion(id)}
+                            className={`flex-1 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                              hubRegion === id
+                                ? 'bg-[#1D2E49] text-[#00D9FF]'
+                                : 'text-[#91A0B5] hover:text-[#F4F7FC]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <ul className="max-h-72 overflow-y-auto divide-y divide-[#1D2B44]/60">
+                      {filteredAirports.length === 0 ? (
+                        <li className="px-4 py-6 text-center text-xs text-[#91A0B5]">
+                          No airports match &ldquo;{hubQuery}&rdquo;.
+                        </li>
+                      ) : (
+                        filteredAirports.map((ap) => {
+                          const selected = ap.iataCode === airportCode;
+                          return (
+                            <li key={ap.iataCode}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectAirport(ap.iataCode);
+                                  setPickerOpen(false);
+                                }}
+                                className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  selected ? 'bg-[#00D9FF]/12' : 'hover:bg-[#111C2D]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className={`font-mono text-xs font-semibold ${selected ? 'text-[#00D9FF]' : 'text-[#F4F7FC]'}`}>
+                                      {ap.iataCode}
+                                    </span>
+                                    <span className="text-[11px] text-[#91A0B5] truncate">{ap.city}</span>
+                                  </div>
+                                  <div className="text-[10px] text-[#6B7E99] truncate">{ap.name}</div>
+                                </div>
+                                <span className="text-[10px] font-mono text-[#7AAEFF] shrink-0">
+                                  {ap.runwaysCount} RWY · {ap.terminalsCount}T
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {activeHubMeta && (
+            <div className="text-xs font-mono text-[#CBD6E6] truncate">
+              <span className="text-[#F4F7FC] font-semibold">{activeHubMeta.name}</span>
+              <span className="text-[#4E6485]"> · </span>
+              <span className="text-[#91A0B5]">
+                {activeHubMeta.city}, {activeHubMeta.country}
+              </span>
+              <span className="text-[#4E6485]"> · </span>
+              <span className="text-[#22C98A]">
+                {activeHubMeta.runwaysCount} RWY · {activeHubMeta.terminalsCount} TERM
+              </span>
+            </div>
+          )}
         </div>
       )}
 

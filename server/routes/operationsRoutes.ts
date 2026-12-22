@@ -39,6 +39,157 @@ function safeJson(raw: string): Record<string, unknown> {
   }
 }
 
+function registrationPrefixForCountry(country: string): string {
+  const c = country.toLowerCase();
+  if (c.includes('india')) return 'VT';
+  if (c.includes('arab emirates')) return 'A6';
+  if (c.includes('qatar')) return 'A7';
+  if (c.includes('united kingdom')) return 'G';
+  if (c.includes('united states')) return 'N';
+  if (c.includes('germany')) return 'D';
+  if (c.includes('france')) return 'F';
+  if (c.includes('singapore')) return '9V';
+  if (c.includes('japan')) return 'JA';
+  if (c.includes('australia')) return 'VH';
+  if (c.includes('canada')) return 'C';
+  return 'AN';
+}
+
+function seatCapacityForModel(model: string): number {
+  if (model.includes('380')) return 484;
+  if (model.includes('777')) return 352;
+  if (model.includes('350')) return 316;
+  if (model.includes('787')) return 290;
+  if (model.includes('321')) return 222;
+  if (model.includes('737')) return 189;
+  if (model.includes('ATR')) return 78;
+  return 180;
+}
+
+function ensureAirportTwinAssets(
+  db: ReturnType<typeof getDb>,
+  code: string,
+  airport: Record<string, unknown>
+): void {
+  const acCount = (
+    db.prepare('SELECT COUNT(*) AS cnt FROM aircraft WHERE airport_code = ?').get(code) as { cnt: number }
+  ).cnt;
+  const bagCount = (
+    db.prepare('SELECT COUNT(*) AS cnt FROM baggage_items WHERE airport_code = ?').get(code) as { cnt: number }
+  ).cnt;
+  if (acCount > 0 && bagCount > 0) return;
+
+  const flights = db
+    .prepare('SELECT id, flight_number, aircraft_type, status, gate_code FROM flights WHERE airport_code = ? ORDER BY scheduled_hour ASC')
+    .all(code) as Array<{
+      id: string;
+      flight_number: string;
+      aircraft_type: string;
+      status: string;
+      gate_code: string | null;
+    }>;
+
+  const now = new Date().toISOString();
+  const country = String(airport.country || '');
+  const prefix = registrationPrefixForCountry(country);
+
+  if (acCount === 0 && flights.length > 0) {
+    const insertAc = db.prepare(`
+      INSERT OR IGNORE INTO aircraft (
+        id, airport_code, registration, model, seat_capacity, status, assigned_flight_id, data_source, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SIMULATED', ?)
+    `);
+    flights.forEach((f, idx) => {
+      const model = f.aircraft_type || 'A320neo';
+      const reg = `${prefix}-${code}${idx + 1}`;
+      const status =
+        f.status === 'DELAYED'
+          ? 'TURNAROUND'
+          : f.status === 'BOARDING'
+          ? 'TURNAROUND'
+          : f.status === 'CANCELLED'
+          ? 'GROUNDED'
+          : 'ACTIVE';
+      insertAc.run(
+        `${code}-AC-${String(idx + 1).padStart(2, '0')}`,
+        code,
+        reg,
+        model,
+        seatCapacityForModel(model),
+        status,
+        f.id,
+        now
+      );
+    });
+  }
+
+  if (bagCount === 0 && flights.length > 0) {
+    const existingPax = db
+      .prepare('SELECT id FROM passengers WHERE airport_code = ? ORDER BY id ASC')
+      .all(code) as Array<{ id: string }>;
+
+    const paxIds: string[] = existingPax.map((p) => p.id);
+    if (paxIds.length === 0) {
+      const insertPax = db.prepare(`
+        INSERT OR IGNORE INTO passengers (
+          id, airport_code, flight_id, pnr, full_name, phone, seat_number, cabin_class,
+          connection_flight_id, connection_status, checkin_status, qr_token, data_source, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SIMULATED', ?)
+      `);
+      const sampleNames = ['Aarav Sharma', 'Elena Vance', 'Rohan Mehta', 'Maya Lin'];
+      flights.slice(0, 4).forEach((f, idx) => {
+        const pid = `${code}-PAX-${String(idx + 1).padStart(2, '0')}`;
+        const transferF = idx === 0 && flights.length > 1 ? flights[1].id : null;
+        const connStatus = f.status === 'DELAYED' ? 'AT_RISK' : 'OK';
+        const qr = `ANX-${code}-${crypto.createHash('sha1').update(`${pid}:${now}`).digest('hex').slice(0, 10).toUpperCase()}`;
+        insertPax.run(
+          pid,
+          code,
+          f.id,
+          `PNR${code}${idx + 1}`,
+          sampleNames[idx % sampleNames.length],
+          `+91900010${idx + 1}0${idx + 1}`,
+          `${10 + idx * 3}A`,
+          idx === 1 ? 'BUSINESS' : 'ECONOMY',
+          transferF,
+          connStatus,
+          'CHECKED_IN',
+          qr,
+          now
+        );
+        paxIds.push(pid);
+      });
+    }
+
+    const insertBag = db.prepare(`
+      INSERT OR IGNORE INTO baggage_items (
+        id, airport_code, tag_number, passenger_id, flight_id, transfer_flight_id,
+        weight_kg, status, handling_note, data_source, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SIMULATED', ?)
+    `);
+    const bagStatuses = ['TRANSFER_RISK', 'SORTING', 'LOADED', 'CHECKED_IN'] as const;
+    flights.slice(0, 4).forEach((f, idx) => {
+      const pid = paxIds[idx % paxIds.length] || null;
+      const transferF = idx === 0 && flights.length > 1 ? flights[1].id : null;
+      const st = f.status === 'DELAYED' ? 'TRANSFER_RISK' : bagStatuses[idx % bagStatuses.length];
+      insertBag.run(
+        `${code}-BAG-${String(idx + 1).padStart(2, '0')}`,
+        code,
+        `098-${code}-${501 + idx}`,
+        pid,
+        f.id,
+        transferF,
+        15.4 + idx * 2.3,
+        st,
+        st === 'TRANSFER_RISK'
+          ? `Expedite ramp transfer for ${f.flight_number} at stand ${f.gate_code || 'T1'}.`
+          : `Staged for ${f.flight_number} baggage carousel & hold loading.`,
+        now
+      );
+    });
+  }
+}
+
 // Aggregated Digital Twin view for a hub
 router.get('/airports/:code/digital-twin', requireAuth, (req, res) => {
   const code = normalizeAirportCode(req.params.code);
@@ -48,11 +199,13 @@ router.get('/airports/:code/digital-twin', requireAuth, (req, res) => {
   }
 
   const db = getDb();
-  const airport = db.prepare('SELECT * FROM airports WHERE iata_code = ?').get(code);
+  const airport = db.prepare('SELECT * FROM airports WHERE iata_code = ?').get(code) as Record<string, unknown> | undefined;
   if (!airport) {
     res.status(404).json({ error: 'Airport not found.' });
     return;
   }
+
+  ensureAirportTwinAssets(db, code, airport);
 
   const aircraft = db.prepare(`
     SELECT a.*, f.flight_number

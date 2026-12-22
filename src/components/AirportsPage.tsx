@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, ChevronLeft, ChevronRight, MapPin, Search } from 'lucide-react';
+import { Box, Check, ChevronLeft, ChevronRight, MapPin, Search } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import type { AirportRecord, UserProfile } from '../types.ts';
 
@@ -8,6 +8,7 @@ interface AirportsPageProps {
   activeAirportCode: string;
   user: UserProfile;
   onSelectAirport: (code: string) => void;
+  onOpenTwin?: (code: string) => void;
   onAirportUpdated: (updated: AirportRecord) => void;
 }
 
@@ -18,6 +19,7 @@ export function AirportsPage({
   activeAirportCode,
   user,
   onSelectAirport,
+  onOpenTwin,
   onAirportUpdated,
 }: AirportsPageProps) {
   const [regionFilter, setRegionFilter] = useState<'ALL' | 'INDIA' | 'INTERNATIONAL'>('ALL');
@@ -300,7 +302,7 @@ export function AirportsPage({
                   </p>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-[#1D2B44] flex items-center gap-2.5">
+                <div className="mt-5 pt-4 border-t border-[#1D2B44] flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onSelectAirport(ap.iataCode)}
@@ -313,6 +315,16 @@ export function AirportsPage({
                   >
                     {isSelected ? 'Selected Hub' : 'Set Active Hub'}
                   </button>
+                  {onOpenTwin && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTwin(ap.iataCode)}
+                      className="py-2 px-3 rounded-lg text-xs font-medium text-[#00D9FF] hover:text-[#66E7FF] bg-[#00D9FF]/10 hover:bg-[#00D9FF]/20 border border-[#00D9FF]/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Box className="w-3.5 h-3.5" />
+                      <span>3D Twin</span>
+                    </button>
+                  )}
                   {editable && (
                     <button
                       type="button"

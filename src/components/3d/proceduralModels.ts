@@ -1316,18 +1316,42 @@ export function buildApronStandMarking(gateCode: string, statusHex: number): THR
   return mesh;
 }
 
+export interface AirportArchitectureMeta {
+  terminalsCount?: number;
+  runwaysCount?: number;
+  country?: string;
+}
+
 /**
  * Hub-specific real-world airport terminal + forecourt + VFR ATC tower + airside support facilities.
  */
 export function buildAirportTerminal(
   airportCode: string,
-  facadeTexture?: THREE.CanvasTexture
+  facadeTexture?: THREE.CanvasTexture,
+  meta?: AirportArchitectureMeta
 ): THREE.Group {
   const group = new THREE.Group();
+  const terminalsCount = meta?.terminalsCount ?? 1;
+  const country = (meta?.country || '').toLowerCase();
+  const isGulfHub =
+    ['DXB', 'DOH', 'AUH', 'RUH', 'JED', 'MCT', 'KWI', 'BAH', 'SHJ'].includes(airportCode) ||
+    country.includes('arab') ||
+    country.includes('qatar') ||
+    country.includes('saudi');
+  const isGardenPavilion =
+    ['BLR', 'SIN', 'COK', 'GOX', 'GOI', 'HKT', 'TRV', 'IXZ', 'KUL', 'BKK'].includes(airportCode);
+  const isRegionalSingle =
+    airportCode === 'VTZ' ||
+    (airportCode !== 'HYD' &&
+      airportCode !== 'BOM' &&
+      terminalsCount === 1 &&
+      (meta?.runwaysCount ?? 1) === 1 &&
+      !isGulfHub &&
+      !isGardenPavilion);
 
   // Authentic civil architectural palette
   const limestoneMat = new THREE.MeshStandardMaterial({
-    color: 0xd8d0c3,
+    color: isGulfHub ? 0xe6dac5 : 0xd8d0c3,
     roughness: 0.84,
     metalness: 0.05,
   });
@@ -1337,14 +1361,14 @@ export function buildAirportTerminal(
     metalness: 0.08,
   });
   const titaniumRoofMat = new THREE.MeshPhysicalMaterial({
-    color: airportCode === 'BOM' ? 0xd9cbb8 : 0xe4e8ee,
+    color: airportCode === 'BOM' || isGulfHub ? 0xdfd0ba : 0xe4e8ee,
     metalness: 0.56,
     roughness: 0.28,
     clearcoat: 0.35,
     clearcoatRoughness: 0.24,
   });
   const soffitWarmMat = new THREE.MeshStandardMaterial({
-    color: airportCode === 'BOM' ? 0xb5895a : 0x9b724b,
+    color: airportCode === 'BOM' ? 0xb5895a : isGardenPavilion ? 0x9f6b43 : 0x9b724b,
     metalness: 0.28,
     roughness: 0.52,
   });
@@ -1354,7 +1378,14 @@ export function buildAirportTerminal(
     roughness: 0.32,
   });
   const bronzeAccentMat = new THREE.MeshStandardMaterial({
-    color: airportCode === 'BOM' ? 0xc09553 : airportCode === 'VTZ' ? 0x3b82a6 : 0x64748b,
+    color:
+      airportCode === 'BOM' || isGulfHub
+        ? 0xc49852
+        : airportCode === 'VTZ'
+        ? 0x3b82a6
+        : isGardenPavilion
+        ? 0x4f7d4b
+        : 0x64748b,
     metalness: 0.65,
     roughness: 0.28,
   });
@@ -1382,7 +1413,7 @@ export function buildAirportTerminal(
   });
 
   // 1. Grounded Terminal Podium & Landside Departure Forecourt Curb
-  const concourseW = airportCode === 'VTZ' ? 16.5 : airportCode === 'BOM' ? 22 : 21;
+  const concourseW = isRegionalSingle ? 16.5 : airportCode === 'BOM' || terminalsCount >= 3 ? 23 : 21;
   const podium = new THREE.Mesh(new THREE.BoxGeometry(concourseW + 4.5, 0.38, 9.4), concretePlinthMat);
   podium.position.set(0, 0.19, -0.4);
   podium.receiveShadow = true;
@@ -1503,8 +1534,8 @@ export function buildAirportTerminal(
       collar.position.set(i * 3.1, 3.16, -3.95);
       group.add(collar);
     }
-  } else if (airportCode === 'VTZ') {
-    // VTZ Visakhapatnam: Aerodynamic gull-wing curved coastal canopy
+  } else if (isRegionalSingle) {
+    // Regional / Coastal Single-Runway Hub: Aerodynamic gull-wing curved canopy
     const wingCurve = new THREE.Shape();
     const hw = (concourseW + 3) / 2;
     wingCurve.moveTo(-hw, 0.05);
@@ -1534,8 +1565,51 @@ export function buildAirportTerminal(
       col.castShadow = true;
       group.add(col);
     }
+  } else if (isGulfHub) {
+    // Gulf Mega-Hub (DXB/DOH/AUH): Parabolic arched pearl-gold terminal shell
+    const archCurve = new THREE.Shape();
+    const hw = (concourseW + 3.4) / 2;
+    archCurve.moveTo(-hw, 0);
+    archCurve.quadraticCurveTo(0, 1.55, hw, 0);
+    archCurve.lineTo(hw, -0.22);
+    archCurve.quadraticCurveTo(0, 1.24, -hw, -0.22);
+    archCurve.closePath();
+
+    const archGeo = new THREE.ExtrudeGeometry(archCurve, {
+      depth: 8.6,
+      bevelEnabled: true,
+      bevelThickness: 0.07,
+      bevelSize: 0.06,
+      bevelSegments: 2,
+    });
+    archGeo.translate(0, 0, -4.3);
+    const archRoof = new THREE.Mesh(archGeo, titaniumRoofMat);
+    archRoof.position.set(0, 2.78, -0.3);
+    archRoof.castShadow = true;
+    group.add(archRoof);
+
+    const centralSkylight = new THREE.Mesh(new THREE.BoxGeometry(concourseW * 0.65, 0.25, 1.8), skylightMat);
+    centralSkylight.position.set(0, 3.62, -0.3);
+    group.add(centralSkylight);
+  } else if (isGardenPavilion) {
+    // Garden / Timber Pavilion Hub (BLR T2 / SIN / COK): Layered floating timber-soffit roof + terrace planters
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(concourseW + 3.2, 0.3, 8.2), titaniumRoofMat);
+    roof.position.set(0, 3.12, -0.25);
+    roof.castShadow = true;
+    group.add(roof);
+
+    const timberLiner = new THREE.Mesh(new THREE.BoxGeometry(concourseW + 2.8, 0.1, 7.8), soffitWarmMat);
+    timberLiner.position.set(0, 2.93, -0.25);
+    group.add(timberLiner);
+
+    const planterMat = new THREE.MeshStandardMaterial({ color: 0x3f6e38, roughness: 0.9 });
+    for (const pz of [-3.5, 3.0]) {
+      const greenStrip = new THREE.Mesh(new THREE.BoxGeometry(concourseW * 0.86, 0.22, 0.65), planterMat);
+      greenStrip.position.set(0, 0.45, pz);
+      group.add(greenStrip);
+    }
   } else {
-    // International Hub Modular Vaulted Diagrid Terminal
+    // International Vaulted Diagrid Terminal (DEL / LHR / FRA / JFK / etc.)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(concourseW + 2.8, 0.36, 7.6), titaniumRoofMat);
     roof.position.set(0, 3.05, -0.2);
     roof.castShadow = true;

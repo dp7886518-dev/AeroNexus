@@ -112,7 +112,7 @@ export function describeGmailAuthError(
 
   switch (code) {
     case 'auth/unauthorized-domain':
-      return `Domain "${host}" is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+      return `Domain "${host}" is not authorized in Firebase Authentication (project: ${firebaseConfig.projectId}). Add "${host}" (without https://) under Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/operation-not-allowed':
       return 'Google sign-in is disabled in Firebase Authentication. Enable Google under Firebase Console → Authentication → Sign-in method.';
     case 'auth/popup-blocked':

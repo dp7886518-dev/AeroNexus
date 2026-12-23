@@ -1179,8 +1179,33 @@ router.delete('/users/:id', requireAuth, requireAccessManager, (req: AuthedReque
     return;
   }
 
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
-  db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
+  const nowIso = new Date().toISOString();
+  const activeSessions = db.prepare(`
+    SELECT token_hash, expires_at FROM sessions WHERE user_id = ?
+  `).all(targetId) as Array<{ token_hash: string; expires_at: string }>;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const revokeStmt = db.prepare(`
+      INSERT OR REPLACE INTO revoked_sessions (token_hash, expires_at, revoked_at)
+      VALUES (?, ?, ?)
+    `);
+    for (const s of activeSessions) {
+      revokeStmt.run(s.token_hash, s.expires_at, nowIso);
+    }
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
+    db.prepare('DELETE FROM revoked_sessions WHERE expires_at <= ?').run(nowIso);
+    db.exec('COMMIT;');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // ignore rollback error
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to remove account.' });
+    return;
+  }
 
   writeAuditLog({
     actorUserId: actor.id,

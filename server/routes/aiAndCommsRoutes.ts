@@ -9,6 +9,17 @@ import { executeSixAgentWorkflow } from '../services/multiAgentWorkflow.ts';
 
 const router = Router();
 
+function assertHubScope(req: AuthedRequest, code: string): string | null {
+  if (
+    req.user?.role === 'duty_manager' &&
+    req.user.assignedAirportCode &&
+    req.user.assignedAirportCode !== code
+  ) {
+    return `You are assigned to ${req.user.assignedAirportCode} and cannot modify ${code}.`;
+  }
+  return null;
+}
+
 function safeJsonArray(raw: string): unknown[] {
   try {
     const parsed = JSON.parse(raw);
@@ -81,6 +92,18 @@ router.post('/airports/:code/agents/run', requireAuth, requireRole(['admin', 'du
     return;
   }
 
+  const scopeErr = assertHubScope(req, code);
+  if (scopeErr) {
+    res.status(403).json({ error: scopeErr });
+    return;
+  }
+
+  const airport = getDb().prepare('SELECT iata_code FROM airports WHERE iata_code = ?').get(code);
+  if (!airport) {
+    res.status(404).json({ error: 'Airport not found.' });
+    return;
+  }
+
   try {
     const result = await executeSixAgentWorkflow(code, req.user?.email || 'unknown', req.user?.id);
     res.status(201).json(result);
@@ -131,6 +154,12 @@ router.post('/airports/:code/recovery-plans/:planId/decision', requireAuth, requ
 
   if (!code || !planId || (decision !== 'APPROVED' && decision !== 'REJECTED')) {
     res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
+    return;
+  }
+
+  const scopeErr = assertHubScope(req, code);
+  if (scopeErr) {
+    res.status(403).json({ error: scopeErr });
     return;
   }
 
@@ -201,9 +230,33 @@ router.post('/airports/:code/whatsapp/send', requireAuth, requireRole(['admin', 
     res.status(400).json({ error: 'Recipient phone and message body are required.' });
     return;
   }
+
+  const scopeErr = assertHubScope(req, code);
+  if (scopeErr) {
+    res.status(403).json({ error: scopeErr });
+    return;
+  }
+
   if (!/^\+[1-9]\d{6,14}$/.test(recipientPhone)) {
     res.status(400).json({ error: 'Phone number must use E.164 format (e.g., +919000010101).' });
     return;
+  }
+
+  const db = getDb();
+  const airportExists = db.prepare('SELECT iata_code FROM airports WHERE iata_code = ?').get(code);
+  if (!airportExists) {
+    res.status(404).json({ error: 'Airport not found.' });
+    return;
+  }
+
+  if (passengerId) {
+    const paxExists = db
+      .prepare('SELECT id FROM passengers WHERE id = ? AND airport_code = ?')
+      .get(passengerId, code);
+    if (!paxExists) {
+      res.status(400).json({ error: 'Selected passenger was not found for this airport.' });
+      return;
+    }
   }
 
   const configured = Boolean(
@@ -233,6 +286,7 @@ router.post('/airports/:code/whatsapp/send', requireAuth, requireRole(['admin', 
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body,
+        signal: AbortSignal.timeout(12000),
       });
       const json = (await response.json().catch(() => ({}))) as { sid?: string; message?: string };
       if (response.ok && json.sid) {
@@ -252,12 +306,17 @@ router.post('/airports/:code/whatsapp/send', requireAuth, requireRole(['admin', 
 
   const id = `wa_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
-  getDb().prepare(`
-    INSERT INTO whatsapp_notifications (
-      id, airport_code, passenger_id, recipient_phone, message_body,
-      delivery_status, provider_sid, error_message, sent_by_email, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, code, passengerId, recipientPhone, messageBody, deliveryStatus, providerSid, errorMessage, req.user?.email || 'unknown', now);
+  try {
+    db.prepare(`
+      INSERT INTO whatsapp_notifications (
+        id, airport_code, passenger_id, recipient_phone, message_body,
+        delivery_status, provider_sid, error_message, sent_by_email, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, code, passengerId, recipientPhone, messageBody, deliveryStatus, providerSid, errorMessage, req.user?.email || 'unknown', now);
+  } catch {
+    res.status(500).json({ error: 'Failed to record WhatsApp notification log.' });
+    return;
+  }
 
   writeAuditLog({
     actorUserId: req.user?.id,

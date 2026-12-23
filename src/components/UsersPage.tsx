@@ -211,8 +211,7 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
           <div className="md:col-span-2 lg:col-span-3">
             <h2 className="text-base font-semibold text-white">Authorize Gmail or Add Operator</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Enter any <span className="font-mono text-[#00D9FF]">@gmail.com</span> address to allow immediate{' '}
-              <span className="text-slate-200 font-medium">Sign in with Google</span> access (password optional) and OTP recovery.
+              Any verified Google account can sign in directly as an <span className="text-slate-200 font-medium">Operations Analyst</span>. Add an account here to pre-assign roles (including Administrator), hubs, or assignment powers.
             </p>
           </div>
 

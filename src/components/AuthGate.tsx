@@ -479,12 +479,12 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
           </h2>
           <p className="mt-2 text-sm text-[#91A0B5] leading-relaxed">
             {isBootstrap
-              ? `Initial command access is restricted to ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'}. Once claimed, setup locks automatically.`
+              ? `Sign in immediately with any verified Google account. Password-based initial administrator setup is reserved for ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'}.`
               : step === 'forgot'
-              ? 'Only active @gmail.com accounts enabled by the root owner can receive a one-time recovery code.'
+              ? 'Only active @gmail.com accounts can receive a one-time recovery code.'
               : step === 'otp'
               ? `Enter the 6-digit code emailed to ${otpChallenge?.maskedEmail}. You can also set a new password optionally.`
-              : `Access is restricted to ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'} and Gmail accounts authorized by an administrator.`}
+              : `Sign in with any verified Google account or your AeroNexus password. Admin privileges are managed by ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'}.`}
           </p>
 
           {sessionNotice && step === 'login' && (
@@ -493,7 +493,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
             </div>
           )}
 
-          {!isBootstrap && step === 'login' && (
+          {(isBootstrap || step === 'login') && (
             <div className="mt-5 space-y-3">
               <button
                 type="button"
@@ -506,7 +506,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
               </button>
               <div className="flex items-center gap-3 text-[11px] font-mono text-[#6B7E99]">
                 <span className="flex-1 h-px bg-[#1D2B44]" />
-                <span>OR USE PASSWORD</span>
+                <span>{isBootstrap ? 'OR CLAIM ADMIN WITH PASSWORD' : 'OR USE PASSWORD'}</span>
                 <span className="flex-1 h-px bg-[#1D2B44]" />
               </div>
             </div>
@@ -820,7 +820,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
               ? 'Recovery codes are hashed, expire in 5 minutes, lock after 5 wrong tries, and work once.'
               : step === 'forgot'
               ? 'OTP recovery never displays codes in the browser — delivery happens strictly through Gmail for registered management accounts.'
-              : 'Sign in with an authorized Google account or password. Admin-approved Gmail accounts work directly with Google Sign-In.'}
+              : 'Any verified Google account can sign in immediately. Administrators can promote roles, assign hubs, or suspend accounts in Users & Access.'}
           </p>
         </motion.div>
       </div>

@@ -416,11 +416,7 @@ router.post('/auth/google', async (req, res) => {
 
   const email = verified.identity.email.trim().toLowerCase();
   const db = getDb();
-  const userRow = db.prepare(`
-    SELECT id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
-    FROM users
-    WHERE LOWER(email) = ?
-  `).get(email) as {
+  interface GoogleUserRow {
     id: string;
     email: string;
     full_name: string;
@@ -431,57 +427,103 @@ router.post('/auth/google', async (req, res) => {
     is_active: number;
     last_login_at: string | null;
     created_at: string;
-  } | undefined;
-
-  if (!userRow) {
-    writeAuditLog({
-      actorUserId: null,
-      actorEmail: email,
-      action: 'GOOGLE_LOGIN_DENIED',
-      entityType: 'USER',
-      entityId: email,
-      details: { reason: 'NOT_AUTHORIZED' },
-    });
-    res.status(403).json({
-      error: `Access denied for ${email}. Only ${APP_CONFIG.primaryOwnerEmail} and Gmail accounts authorized by an administrator can sign in.`,
-    });
-    return;
   }
 
-  const isRootOwner = isRootOwnerEmail(userRow.email);
-  if (userRow.is_active !== 1 && !isRootOwner) {
-    writeAuditLog({
-      actorUserId: userRow.id,
-      actorEmail: userRow.email,
-      airportCode: userRow.assigned_airport_code,
-      action: 'GOOGLE_LOGIN_DENIED',
-      entityType: 'USER',
-      entityId: userRow.id,
-      details: { reason: 'SUSPENDED' },
-    });
-    res.status(403).json({
-      error: `Access is suspended for ${email}. Contact ${APP_CONFIG.primaryOwnerEmail} or an authorized administrator to enable your account.`,
-    });
-    return;
+  let userRow = db.prepare(`
+    SELECT id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
+    FROM users
+    WHERE LOWER(email) = ?
+  `).get(email) as GoogleUserRow | undefined;
+
+  const isRootOwner = isRootOwnerEmail(email);
+  const now = new Date().toISOString();
+  let newlyProvisioned = false;
+
+  if (!userRow) {
+    const newId = `usr_${crypto.randomUUID()}`;
+    const displayName =
+      sanitizeText(verified.identity.name || '', 120) ||
+      email.split('@')[0].replace(/[._-]+/g, ' ').slice(0, 80) ||
+      'Google User';
+    const initialRole: UserRole = isRootOwner ? 'admin' : 'operations_analyst';
+    const initialCanManage = isRootOwner ? 1 : 0;
+
+    try {
+      db.prepare(`
+        INSERT INTO users (id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?, ?)
+      `).run(newId, email, displayName, SSO_ONLY_HASH, initialRole, initialCanManage, now, now, now);
+      newlyProvisioned = true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('UNIQUE')) {
+        res.status(500).json({ error: 'Failed to create Google user profile.' });
+        return;
+      }
+    }
+
+    const createdRow = db.prepare(`
+      SELECT id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
+      FROM users
+      WHERE LOWER(email) = ?
+    `).get(email) as GoogleUserRow | undefined;
+
+    if (!createdRow) {
+      res.status(500).json({ error: 'Failed to load Google user profile.' });
+      return;
+    }
+
+    userRow = createdRow;
+
+    if (newlyProvisioned) {
+      writeAuditLog({
+        actorUserId: createdRow.id,
+        actorEmail: createdRow.email,
+        airportCode: null,
+        action: 'USER_AUTO_PROVISIONED_GOOGLE',
+        entityType: 'USER',
+        entityId: createdRow.id,
+        details: { provider: 'google.com', role: initialRole, isRootOwner },
+      });
+    }
+  } else {
+    if (userRow.is_active !== 1 && !isRootOwner) {
+      writeAuditLog({
+        actorUserId: userRow.id,
+        actorEmail: userRow.email,
+        airportCode: userRow.assigned_airport_code,
+        action: 'GOOGLE_LOGIN_DENIED',
+        entityType: 'USER',
+        entityId: userRow.id,
+        details: { reason: 'SUSPENDED' },
+      });
+      res.status(403).json({
+        error: `Access is suspended for ${email}. Contact ${APP_CONFIG.primaryOwnerEmail} or an authorized administrator to enable your account.`,
+      });
+      return;
+    }
+
+    if (isRootOwner && userRow.is_active !== 1) {
+      db.prepare('UPDATE users SET is_active = 1, role = ?, can_manage_access = 1, last_login_at = ?, updated_at = ? WHERE id = ?')
+        .run('admin', now, now, userRow.id);
+    } else {
+      db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
+        .run(now, now, userRow.id);
+    }
   }
 
   clearFailedLogin(throttleKey);
-  const now = new Date().toISOString();
-  if (isRootOwner && userRow.is_active !== 1) {
-    db.prepare('UPDATE users SET is_active = 1, role = ?, can_manage_access = 1, last_login_at = ?, updated_at = ? WHERE id = ?')
-      .run('admin', now, now, userRow.id);
-  } else {
-    db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
-      .run(now, now, userRow.id);
-  }
+
+  const effectiveRole: UserRole = isRootOwner ? 'admin' : userRow.role;
+  const effectiveCanManage = isRootOwner || userRow.can_manage_access === 1;
 
   const { token, expiresAt } = createSession({
     id: userRow.id,
     email: userRow.email,
     fullName: userRow.full_name,
-    role: isRootOwner ? 'admin' : userRow.role,
+    role: effectiveRole,
     assignedAirportCode: userRow.assigned_airport_code,
-    canManageAccess: isRootOwner || userRow.can_manage_access === 1,
+    canManageAccess: effectiveCanManage,
   });
 
   writeAuditLog({
@@ -491,7 +533,7 @@ router.post('/auth/google', async (req, res) => {
     action: 'USER_LOGIN_GOOGLE',
     entityType: 'SESSION',
     entityId: userRow.id,
-    details: { provider: 'google.com' },
+    details: { provider: 'google.com', newlyProvisioned },
   });
 
   res.json({
@@ -501,9 +543,9 @@ router.post('/auth/google', async (req, res) => {
       id: userRow.id,
       email: userRow.email,
       full_name: userRow.full_name,
-      role: userRow.role,
+      role: effectiveRole,
       assigned_airport_code: userRow.assigned_airport_code,
-      can_manage_access: userRow.can_manage_access,
+      can_manage_access: effectiveCanManage ? 1 : 0,
       password_hash: userRow.password_hash,
       is_active: 1,
       last_login_at: now,

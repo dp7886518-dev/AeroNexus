@@ -9,6 +9,7 @@ export interface UserProfile {
   canManageAccess?: boolean;
   isRootOwner?: boolean;
   isActive: boolean;
+  hasPassword?: boolean;
   gmailOtpEligible?: boolean;
   lastLoginAt?: string | null;
   createdAt?: string;

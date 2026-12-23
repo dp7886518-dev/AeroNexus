@@ -14,6 +14,9 @@ export const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.send'] as co
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
+const identityProvider = new GoogleAuthProvider();
+identityProvider.setCustomParameters({ prompt: 'select_account' });
+
 const provider = new GoogleAuthProvider();
 for (const scope of GMAIL_SCOPES) {
   provider.addScope(scope);
@@ -45,6 +48,20 @@ export function initGmailAuth(
       onDisconnected?.();
     }
   });
+}
+
+export async function signInWithGoogleIdentity(): Promise<{ user: User; idToken: string }> {
+  try {
+    isSigningIn = true;
+    const result = await signInWithPopup(auth, identityProvider);
+    const idToken = await result.user.getIdToken(true);
+    if (!idToken) {
+      throw new Error('Could not obtain a verified Google sign-in token.');
+    }
+    return { user: result.user, idToken };
+  } finally {
+    isSigningIn = false;
+  }
 }
 
 export async function connectGmailAccount(): Promise<{ user: User; accessToken: string }> {
@@ -83,7 +100,10 @@ export async function disconnectGmailAccount(): Promise<void> {
   });
 }
 
-export function describeGmailAuthError(err: unknown): string {
+export function describeGmailAuthError(
+  err: unknown,
+  mode: 'signin' | 'gmail_send' = 'gmail_send'
+): string {
   const code =
     typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
       ? err.code
@@ -99,12 +119,16 @@ export function describeGmailAuthError(err: unknown): string {
       return 'Google sign-in pop-up was blocked by the browser. Allow pop-ups for this site and try again.';
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return 'Google sign-in was cancelled before granting Gmail send permission.';
+      return mode === 'signin'
+        ? 'Google sign-in was cancelled before completing verification.'
+        : 'Google sign-in was cancelled before granting Gmail send permission.';
     default:
       if (err instanceof Error && err.message.trim()) {
         return err.message;
       }
-      return 'Google sign-in was cancelled or blocked. Allow pop-ups and grant Gmail send permission to continue.';
+      return mode === 'signin'
+        ? 'Google sign-in was cancelled or blocked. Allow pop-ups and try again.'
+        : 'Google sign-in was cancelled or blocked. Allow pop-ups and grant Gmail send permission to continue.';
   }
 }
 

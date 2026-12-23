@@ -21,6 +21,7 @@ import {
   disconnectGmailAccount,
   getGmailAccessToken,
   initGmailAuth,
+  signInWithGoogleIdentity,
 } from '../lib/gmailAuth.ts';
 import type { AuthStatus, UserProfile } from '../types.ts';
 import { ErrorBoundary } from './common/ErrorBoundary.tsx';
@@ -106,6 +107,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [resending, setResending] = useState(false);
 
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -169,6 +171,29 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
       setGmailNotice(describeGmailAuthError(err));
     } finally {
       setConnectingGmail(false);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setError(null);
+    setShowForgotHint(false);
+    setGoogleSigningIn(true);
+    try {
+      const { idToken } = await signInWithGoogleIdentity();
+      const res = await api.loginWithGoogle(idToken);
+      setSessionToken(res.token, res.expiresAt, res.user);
+      onAuthenticated(res.user, res.expiresAt);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 403 || err.status === 401) {
+          await disconnectGmailAccount();
+        }
+        setError(err.message);
+      } else {
+        setError(describeGmailAuthError(err, 'signin'));
+      }
+    } finally {
+      setGoogleSigningIn(false);
     }
   }
 
@@ -459,12 +484,31 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
               ? 'Only active @gmail.com accounts enabled by the root owner can receive a one-time recovery code.'
               : step === 'otp'
               ? `Enter the 6-digit code emailed to ${otpChallenge?.maskedEmail}. You can also set a new password optionally.`
-              : `Access is restricted to ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'} and accounts authorized by the administrator.`}
+              : `Access is restricted to ${authStatus.primaryOwnerEmail || 'dp7886518@gmail.com'} and Gmail accounts authorized by an administrator.`}
           </p>
 
           {sessionNotice && step === 'login' && (
             <div className="mt-5 px-4 py-3 rounded-lg bg-[#FFB547]/10 border border-[#FFB547]/40 text-[#FFD796] text-xs">
               {sessionNotice}
+            </div>
+          )}
+
+          {!isBootstrap && step === 'login' && (
+            <div className="mt-5 space-y-3">
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignIn()}
+                disabled={googleSigningIn || submitting}
+                className="w-full h-11 px-4 rounded-lg bg-white hover:bg-[#F7F8F8] active:bg-[#EBECEE] border border-[#747775] text-[#1F1F1F] text-sm font-medium flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed shadow-sm"
+              >
+                <GoogleLogoSvg />
+                <span>{googleSigningIn ? 'Verifying Google Account...' : 'Sign in with Google'}</span>
+              </button>
+              <div className="flex items-center gap-3 text-[11px] font-mono text-[#6B7E99]">
+                <span className="flex-1 h-px bg-[#1D2B44]" />
+                <span>OR USE PASSWORD</span>
+                <span className="flex-1 h-px bg-[#1D2B44]" />
+              </div>
             </div>
           )}
 
@@ -776,7 +820,7 @@ export function AuthGate({ authStatus, sessionNotice, onAuthenticated }: AuthGat
               ? 'Recovery codes are hashed, expire in 5 minutes, lock after 5 wrong tries, and work once.'
               : step === 'forgot'
               ? 'OTP recovery never displays codes in the browser — delivery happens strictly through Gmail for registered management accounts.'
-              : 'Passwords are salted with scrypt and session tokens stay strictly in memory. OTP is only needed if you tap Forgot password.'}
+              : 'Sign in with an authorized Google account or password. Admin-approved Gmail accounts work directly with Google Sign-In.'}
           </p>
         </motion.div>
       </div>

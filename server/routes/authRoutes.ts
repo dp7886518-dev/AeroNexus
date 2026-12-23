@@ -11,6 +11,7 @@ import {
   type UserRole,
 } from '../auth.ts';
 import { sendOtpViaGmail } from '../gmail.ts';
+import { verifyFirebaseGoogleIdToken } from '../firebaseVerify.ts';
 import {
   constantTimeEquals,
   generateOtpCode,
@@ -25,6 +26,8 @@ import {
   signSessionToken,
   verifyPassword,
 } from '../security.ts';
+
+const SSO_ONLY_HASH = 'SSO_ONLY';
 
 const router = Router();
 const VALID_ROLES = new Set<UserRole>(['admin', 'duty_manager', 'operations_analyst']);
@@ -155,6 +158,7 @@ function mapUserRow(row: {
   role: UserRole;
   assigned_airport_code: string | null;
   can_manage_access?: number;
+  password_hash?: string | null;
   is_active: number;
   last_login_at: string | null;
   created_at: string;
@@ -169,6 +173,7 @@ function mapUserRow(row: {
     canManageAccess: isRootOwner || row.can_manage_access === 1,
     isRootOwner,
     isActive: row.is_active === 1,
+    hasPassword: row.password_hash ? row.password_hash !== SSO_ONLY_HASH : undefined,
     gmailOtpEligible: isGmailAddress(row.email),
     lastLoginAt: row.last_login_at,
     createdAt: row.created_at,
@@ -308,7 +313,7 @@ router.post('/auth/login', (req, res) => {
   const userRow = db.prepare(`
     SELECT id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
     FROM users
-    WHERE email = ?
+    WHERE LOWER(email) = ?
   `).get(email) as {
     id: string;
     email: string;
@@ -321,6 +326,14 @@ router.post('/auth/login', (req, res) => {
     last_login_at: string | null;
     created_at: string;
   } | undefined;
+
+  if (userRow && userRow.password_hash === SSO_ONLY_HASH) {
+    res.status(401).json({
+      error: 'This Gmail account uses Google Sign-In. Click "Sign in with Google" to access AeroNexus.',
+      canUseGoogleSignIn: true,
+    });
+    return;
+  }
 
   if (!userRow || !verifyPassword(password, userRow.password_hash)) {
     recordFailedLogin(throttleKey);
@@ -369,7 +382,130 @@ router.post('/auth/login', (req, res) => {
       role: userRow.role,
       assigned_airport_code: userRow.assigned_airport_code,
       can_manage_access: userRow.can_manage_access,
+      password_hash: userRow.password_hash,
       is_active: userRow.is_active,
+      last_login_at: now,
+      created_at: userRow.created_at,
+    }),
+  });
+});
+
+// Direct Google / Gmail Sign-In for root owner and active accounts authorized by an administrator
+router.post('/auth/google', async (req, res) => {
+  const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken : '';
+  const throttleKey = `google:${req.ip || 'unknown'}`;
+
+  if (!checkLoginThrottle(throttleKey)) {
+    res.status(429).json({ error: 'Too many sign-in attempts. Please wait 15 minutes.' });
+    return;
+  }
+
+  if (!idToken || idToken.length > 8192) {
+    res.status(400).json({ error: 'Missing or invalid Google sign-in token.' });
+    return;
+  }
+
+  const verified = await verifyFirebaseGoogleIdToken(idToken);
+  if (!verified.ok || !verified.identity) {
+    recordFailedLogin(throttleKey);
+    res.status(verified.status || 401).json({
+      error: verified.error || 'Unable to verify Google account.',
+    });
+    return;
+  }
+
+  const email = verified.identity.email.trim().toLowerCase();
+  const db = getDb();
+  const userRow = db.prepare(`
+    SELECT id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
+    FROM users
+    WHERE LOWER(email) = ?
+  `).get(email) as {
+    id: string;
+    email: string;
+    full_name: string;
+    password_hash: string;
+    role: UserRole;
+    assigned_airport_code: string | null;
+    can_manage_access: number;
+    is_active: number;
+    last_login_at: string | null;
+    created_at: string;
+  } | undefined;
+
+  if (!userRow) {
+    writeAuditLog({
+      actorUserId: null,
+      actorEmail: email,
+      action: 'GOOGLE_LOGIN_DENIED',
+      entityType: 'USER',
+      entityId: email,
+      details: { reason: 'NOT_AUTHORIZED' },
+    });
+    res.status(403).json({
+      error: `Access denied for ${email}. Only ${APP_CONFIG.primaryOwnerEmail} and Gmail accounts authorized by an administrator can sign in.`,
+    });
+    return;
+  }
+
+  const isRootOwner = isRootOwnerEmail(userRow.email);
+  if (userRow.is_active !== 1 && !isRootOwner) {
+    writeAuditLog({
+      actorUserId: userRow.id,
+      actorEmail: userRow.email,
+      airportCode: userRow.assigned_airport_code,
+      action: 'GOOGLE_LOGIN_DENIED',
+      entityType: 'USER',
+      entityId: userRow.id,
+      details: { reason: 'SUSPENDED' },
+    });
+    res.status(403).json({
+      error: `Access is suspended for ${email}. Contact ${APP_CONFIG.primaryOwnerEmail} or an authorized administrator to enable your account.`,
+    });
+    return;
+  }
+
+  clearFailedLogin(throttleKey);
+  const now = new Date().toISOString();
+  if (isRootOwner && userRow.is_active !== 1) {
+    db.prepare('UPDATE users SET is_active = 1, role = ?, can_manage_access = 1, last_login_at = ?, updated_at = ? WHERE id = ?')
+      .run('admin', now, now, userRow.id);
+  } else {
+    db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
+      .run(now, now, userRow.id);
+  }
+
+  const { token, expiresAt } = createSession({
+    id: userRow.id,
+    email: userRow.email,
+    fullName: userRow.full_name,
+    role: isRootOwner ? 'admin' : userRow.role,
+    assignedAirportCode: userRow.assigned_airport_code,
+    canManageAccess: isRootOwner || userRow.can_manage_access === 1,
+  });
+
+  writeAuditLog({
+    actorUserId: userRow.id,
+    actorEmail: userRow.email,
+    airportCode: userRow.assigned_airport_code,
+    action: 'USER_LOGIN_GOOGLE',
+    entityType: 'SESSION',
+    entityId: userRow.id,
+    details: { provider: 'google.com' },
+  });
+
+  res.json({
+    token,
+    expiresAt,
+    user: mapUserRow({
+      id: userRow.id,
+      email: userRow.email,
+      full_name: userRow.full_name,
+      role: userRow.role,
+      assigned_airport_code: userRow.assigned_airport_code,
+      can_manage_access: userRow.can_manage_access,
+      password_hash: userRow.password_hash,
+      is_active: 1,
       last_login_at: now,
       created_at: userRow.created_at,
     }),
@@ -408,7 +544,7 @@ router.post('/auth/forgot-password/request', async (req, res) => {
   const userRow = db.prepare(`
     SELECT id, email, full_name, role, assigned_airport_code, is_active
     FROM users
-    WHERE email = ?
+    WHERE LOWER(email) = ?
   `).get(email) as {
     id: string;
     email: string;
@@ -745,7 +881,7 @@ router.get('/auth/me', requireAuth, (req: AuthedRequest, res) => {
 router.get('/users', requireAuth, requireAccessManager, (_req, res) => {
   const db = getDb();
   const rows = db.prepare(`
-    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
+    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, password_hash, is_active, last_login_at, created_at
     FROM users
     ORDER BY
       CASE WHEN LOWER(email) = ? THEN 0 ELSE 1 END ASC,
@@ -758,6 +894,7 @@ router.get('/users', requireAuth, requireAccessManager, (_req, res) => {
     role: UserRole;
     assigned_airport_code: string | null;
     can_manage_access: number;
+    password_hash: string;
     is_active: number;
     last_login_at: string | null;
     created_at: string;
@@ -777,7 +914,8 @@ router.post('/users', requireAuth, requireAccessManager, (req: AuthedRequest, re
 
   const email = sanitizeText(req.body?.email, 254).toLowerCase();
   const fullName = sanitizeText(req.body?.fullName, 120);
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+  const hasPasswordInput = rawPassword.length > 0;
   const role = sanitizeText(req.body?.role, 40) as UserRole;
   const grantPower = req.body?.canManageAccess === true;
   const rawAirport = req.body?.assignedAirportCode;
@@ -794,7 +932,12 @@ router.post('/users', requireAuth, requireAccessManager, (req: AuthedRequest, re
     res.status(400).json({ error: 'Full name must be at least 2 characters.' });
     return;
   }
-  if (!isValidPassword(password)) {
+  const gmailEligible = isGmailAddress(email);
+  if (!gmailEligible && !hasPasswordInput) {
+    res.status(400).json({ error: 'Password is required for non-Gmail accounts (8–128 characters).' });
+    return;
+  }
+  if (hasPasswordInput && !isValidPassword(rawPassword)) {
     res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
     return;
   }
@@ -819,13 +962,14 @@ router.post('/users', requireAuth, requireAccessManager, (req: AuthedRequest, re
   }
 
   const canManageFlag = role === 'admin' ? (grantPower || actor.isRootOwner ? (grantPower ? 1 : 0) : 0) : grantPower ? 1 : 0;
+  const storedPasswordHash = hasPasswordInput ? hashPassword(rawPassword) : SSO_ONLY_HASH;
   const id = `usr_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   try {
     db.prepare(`
       INSERT INTO users (id, email, full_name, password_hash, role, assigned_airport_code, can_manage_access, is_active, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-    `).run(id, email, fullName, hashPassword(password), role, assignedAirportCode, canManageFlag, now, now);
+    `).run(id, email, fullName, storedPasswordHash, role, assignedAirportCode, canManageFlag, now, now);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('UNIQUE')) {
@@ -843,7 +987,13 @@ router.post('/users', requireAuth, requireAccessManager, (req: AuthedRequest, re
     action: 'USER_CREATED',
     entityType: 'USER',
     entityId: id,
-    details: { createdEmail: email, role, assignedAirportCode, canManageAccess: canManageFlag === 1 },
+    details: {
+      createdEmail: email,
+      role,
+      assignedAirportCode,
+      canManageAccess: canManageFlag === 1,
+      googleSsoOnly: !hasPasswordInput,
+    },
   });
 
   res.status(201).json({
@@ -856,7 +1006,8 @@ router.post('/users', requireAuth, requireAccessManager, (req: AuthedRequest, re
       canManageAccess: canManageFlag === 1,
       isRootOwner: isRootOwnerEmail(email),
       isActive: true,
-      gmailOtpEligible: isGmailAddress(email),
+      hasPassword: hasPasswordInput,
+      gmailOtpEligible: gmailEligible,
       lastLoginAt: null,
       createdAt: now,
     },
@@ -872,7 +1023,7 @@ router.patch('/users/:id', requireAuth, requireAccessManager, (req: AuthedReques
   const targetId = sanitizeText(req.params.id, 80);
   const db = getDb();
   const existing = db.prepare(`
-    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, is_active, last_login_at, created_at
+    SELECT id, email, full_name, role, assigned_airport_code, can_manage_access, password_hash, is_active, last_login_at, created_at
     FROM users WHERE id = ?
   `).get(targetId) as {
     id: string;
@@ -881,6 +1032,7 @@ router.patch('/users/:id', requireAuth, requireAccessManager, (req: AuthedReques
     role: UserRole;
     assigned_airport_code: string | null;
     can_manage_access: number;
+    password_hash: string;
     is_active: number;
     last_login_at: string | null;
     created_at: string;

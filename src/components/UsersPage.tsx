@@ -28,6 +28,7 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
   const canGrantAdminOrPower = Boolean(
     currentUser.isRootOwner || (currentUser.role === 'admin' && currentUser.canManageAccess)
   );
+  const isGmailInvite = /^[^\s@]+@(gmail\.com|googlemail\.com)$/i.test(email.trim());
 
   async function loadUsers() {
     setLoading(true);
@@ -56,7 +57,7 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
       const res = await api.createUser({
         fullName: fullName.trim(),
         email: email.trim(),
-        password,
+        password: password.trim() ? password : undefined,
         role,
         assignedAirportCode: assignedAirportCode || null,
         canManageAccess: grantPower,
@@ -69,9 +70,13 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
       setAssignedAirportCode('HYD');
       setGrantPower(false);
       setShowCreate(false);
+      const roleLabel = res.user.role === 'admin' ? 'Administrator' : res.user.role.replace('_', ' ');
+      const authNote = res.user.gmailOtpEligible
+        ? ' They can now sign in immediately with Google.'
+        : '';
       setFeedback({
         type: 'ok',
-        message: `Created account for ${res.user.email} (${res.user.role === 'admin' ? 'Administrator' : res.user.role.replace('_', ' ')}${res.user.canManageAccess ? ' + Assign Powers' : ''}).`,
+        message: `Granted access to ${res.user.email} (${roleLabel}${res.user.canManageAccess ? ' + Assign Powers' : ''}).${authNote}`,
       });
     } catch (err) {
       setFeedback({
@@ -151,7 +156,7 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#2785FF] to-[#00D9FF] hover:brightness-110 text-[#04101D] text-xs font-semibold transition-all cursor-pointer whitespace-nowrap self-start sm:self-auto"
         >
           <UserPlus className="w-4 h-4" />
-          <span>{showCreate ? 'Close Form' : 'Add User / Admin'}</span>
+          <span>{showCreate ? 'Close Form' : 'Allow Gmail / Add User'}</span>
         </button>
       </div>
 
@@ -204,10 +209,10 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
           className="rounded-xl bg-[#0D1422] border border-sky-500/40 p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           <div className="md:col-span-2 lg:col-span-3">
-            <h2 className="text-base font-semibold text-white">Add Operator or Administrator</h2>
+            <h2 className="text-base font-semibold text-white">Authorize Gmail or Add Operator</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Password is hashed server-side using scrypt. Adding a{' '}
-              <span className="font-mono text-[#00D9FF]">@gmail.com</span> address also enables Forgot Password Gmail OTP recovery.
+              Enter any <span className="font-mono text-[#00D9FF]">@gmail.com</span> address to allow immediate{' '}
+              <span className="text-slate-200 font-medium">Sign in with Google</span> access (password optional) and OTP recovery.
             </p>
           </div>
 
@@ -225,28 +230,30 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Work Email</label>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              Work Email / Gmail
+            </label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="member@gmail.com"
+              placeholder="authorized.user@gmail.com"
               className="w-full h-10 px-3 rounded-lg bg-[#0A101B] border border-[#1E2D45] text-sm text-white focus:outline-none focus:border-sky-400"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              Initial Password
+              {isGmailInvite ? 'Password (Optional for Gmail)' : 'Initial Password'}
             </label>
             <input
               type="password"
-              required
+              required={!isGmailInvite}
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Min. 8 characters"
+              placeholder={isGmailInvite ? 'Leave blank for Google Sign-In only' : 'Min. 8 characters'}
               className="w-full h-10 px-3 rounded-lg bg-[#0A101B] border border-[#1E2D45] text-sm text-white focus:outline-none focus:border-sky-400"
             />
           </div>
@@ -310,7 +317,7 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
               disabled={submitting}
               className="h-10 px-5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-sky-800 text-[#04101D] text-xs font-semibold cursor-pointer whitespace-nowrap w-fit"
             >
-              {submitting ? 'Creating...' : 'Create Account'}
+              {submitting ? 'Authorizing...' : isGmailInvite ? 'Grant Gmail Access' : 'Create Account'}
             </button>
           </div>
         </form>
@@ -373,6 +380,13 @@ export function UsersPage({ currentUser, airports }: UsersPageProps) {
                           )}
                         </div>
                         <div className="text-[11px] font-mono text-slate-400">{u.email}</div>
+                        <div className="mt-0.5 text-[10px] font-mono text-slate-500">
+                          {u.hasPassword === false
+                            ? 'Google Sign-In only'
+                            : u.gmailOtpEligible
+                            ? 'Google Sign-In + Password'
+                            : 'Password sign-in'}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4">

@@ -1,4 +1,16 @@
+import fs from 'node:fs';
 import path from 'node:path';
+
+function readFirebaseProjectIdFromFile(): string {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return '';
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: unknown };
+    return typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
+  } catch {
+    return '';
+  }
+}
 
 export const APP_CONFIG = {
   port: Number(process.env.PORT || 3000),
@@ -18,6 +30,9 @@ export const APP_CONFIG = {
   twilioAuthToken: (process.env.TWILIO_AUTH_TOKEN || '').trim(),
   twilioWhatsAppFrom: (process.env.TWILIO_WHATSAPP_FROM || '').trim(),
   primaryOwnerEmail: (process.env.PRIMARY_ADMIN_EMAIL || 'dp7886518@gmail.com').trim().toLowerCase(),
+  firebaseProjectId:
+    (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim() ||
+    readFirebaseProjectIdFromFile(),
   currentPhase: 5,
   phaseLabel: 'Phases 1–5 — Full Platform',
 } as const;

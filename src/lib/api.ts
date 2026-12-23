@@ -235,6 +235,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  loginWithGoogle: (idToken: string) =>
+    request<{ token: string; expiresAt: string; user: UserProfile }>('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
+    }),
+
   requestForgotOtp: (payload: { email: string }, gmailAccessToken: string) =>
     request<{
       otpRequired: true;
@@ -278,7 +284,7 @@ export const api = {
   createUser: (payload: {
     email: string;
     fullName: string;
-    password: string;
+    password?: string;
     role: UserRole;
     assignedAirportCode: string | null;
     canManageAccess?: boolean;
